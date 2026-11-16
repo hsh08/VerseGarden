@@ -43,13 +43,13 @@ struct PrayerTemplateListView: View {
                 }
             }
         }
-        .navigationTitle("기도문")
+        .navigationTitle("기도 가이드·보관함")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink {
                     PrayerTemplateEditorView()
                 } label: {
-                    Image(systemName: "plus")
+                    Image(systemName: "plus").accessibilityLabel("개인 기도문 만들기")
                 }
             }
         }
@@ -90,12 +90,6 @@ struct PrayerTemplateListView: View {
     private func confirmDeleteTemplate() {
         guard let template = deletingTemplate else { return }
         deletingTemplate = nil
-        Task {
-            await prayerSyncCoordinator.deleteTemplateIfNeeded(
-                localTemplateID: template.id,
-                userID: authViewModel.currentUser?.uid,
-                modelContext: modelContext
-            )
-        }
+        prayerSyncCoordinator.remove(template, owner: authViewModel.currentUser?.uid, context: modelContext)
     }
 }

@@ -7,9 +7,11 @@ import SwiftUI
 final class WritingRecordSyncCoordinator: ObservableObject {
     @Published private(set) var isSyncing = false
 
+    weak var garden: GardenActivityStore?
+    private var retryOwners = Set<String>()
     private let service = FirestoreWritingRecordService()
     private var activeUserId: String?
-    private var syncingUserId: String?
+    private var syncingOwners = Set<String>()
     private var inFlightRecordUploads = Set<UUID>()
 
     func syncForAuthenticatedUser(userID: String?, modelContext: ModelContext) async {
@@ -22,20 +24,42 @@ final class WritingRecordSyncCoordinator: ObservableObject {
             return
         }
 
-        guard syncingUserId != userID else { return }
+        guard syncingOwners.insert(userID).inserted else { retryOwners.insert(userID); return }
 
         activeUserId = userID
-        syncingUserId = userID
         isSyncing = true
         defer {
-            syncingUserId = nil
-            isSyncing = false
+            syncingOwners.remove(userID)
+            isSyncing = !syncingOwners.isEmpty
+            if retryOwners.remove(userID) != nil {
+                Task { await self.syncForAuthenticatedUser(userID: userID, modelContext: modelContext) }
+            }
         }
 
         do {
             try assignLegacyRecords(to: userID, modelContext: modelContext)
             let remoteRecords: [WritingRecord] = try await service.fetchRecords(for: userID)
+            guard validatedCurrentUserID(for: userID) != nil else { return }
             try reconcile(remoteRecords: remoteRecords, userID: userID, modelContext: modelContext)
+            let fetchedIDs = Set(remoteRecords.compactMap(\.remoteDocumentId))
+            let local = try fetchAllRecords(modelContext: modelContext).filter { $0.ownerUserId == userID }
+            for record in local where !record.pendingDeletion {
+                guard let key = record.remoteDocumentId, !fetchedIDs.contains(key) else { continue }
+                guard try await service.confirmMissing(key, owner: userID) else { continue }
+                guard validatedCurrentUserID(for: userID) != nil else { return }
+                if !record.pendingDeletion && record.remoteDocumentId == key {
+                    modelContext.delete(record)
+                    try modelContext.save()
+                }
+            }
+            let pending = try fetchAllRecords(modelContext: modelContext).filter { $0.ownerUserId == userID && $0.pendingDeletion }
+            for record in pending where !inFlightRecordUploads.contains(record.id) {
+                let key = remoteRecords.first { $0.id == record.id }?.remoteDocumentId ?? record.remoteDocumentId
+                if let key { try await service.deleteRecord(recordId: key, localID: record.id, for: userID) }
+                guard validatedCurrentUserID(for: userID) != nil else { return }
+                modelContext.delete(record)
+                try modelContext.save()
+            }
             try await uploadPendingRecords(for: userID, modelContext: modelContext)
         } catch {}
     }
@@ -49,7 +73,7 @@ final class WritingRecordSyncCoordinator: ObservableObject {
             guard let record = try fetchAllRecords(modelContext: modelContext).first(where: { $0.id == localRecordID }) else {
                 return
             }
-            guard record.ownerUserId == userID, record.remoteDocumentId == nil else { return }
+            guard !record.pendingDeletion, record.ownerUserId == userID, record.remoteDocumentId == nil else { return }
             try await upload(record: record, userID: userID, modelContext: modelContext)
         } catch {}
     }
@@ -62,7 +86,7 @@ final class WritingRecordSyncCoordinator: ObservableObject {
             guard let record = try fetchAllRecords(modelContext: modelContext).first(where: { $0.id == localRecordID }) else {
                 return
             }
-            guard record.ownerUserId == userID, record.remoteDocumentId != nil else { return }
+            guard !record.pendingDeletion, record.ownerUserId == userID, record.remoteDocumentId != nil else { return }
             try await service.updateRecord(record, for: userID)
             record.lastSyncedAt = Date()
             try modelContext.save()
@@ -70,24 +94,19 @@ final class WritingRecordSyncCoordinator: ObservableObject {
     }
 
     @discardableResult
-    func deleteRecordIfNeeded(remoteDocumentId: String?, ownerUserId: String, userID: String?) async -> Bool {
-        guard let userID = validatedCurrentUserID(for: userID) else { return false }
-        guard ownerUserId == userID else { return false }
-        guard let remoteDocumentId, !remoteDocumentId.isEmpty else { return true }
-
-        do {
-            try await service.deleteRecord(recordId: remoteDocumentId, for: userID)
-            return true
-        } catch {}
-
-        return false
+    func remove(_ record: WritingRecord, owner: String?, context: ModelContext) -> Bool {
+        guard let owner = validatedCurrentUserID(for: owner), record.ownerUserId == owner else { return false }
+        record.pendingDeletion = true
+        do { try context.save() } catch { context.rollback(); return false }
+        garden?.removeMirror(type: .scriptureCopy, id: record.id, owner: owner)
+        Task { await syncForAuthenticatedUser(userID: owner, modelContext: context) }
+        return true
     }
 
     func stopSync() {
         activeUserId = nil
-        syncingUserId = nil
         isSyncing = false
-        inFlightRecordUploads.removeAll()
+        retryOwners.removeAll()
     }
 
     private func validatedCurrentUserID(for userID: String?) -> String? {
@@ -135,6 +154,7 @@ final class WritingRecordSyncCoordinator: ObservableObject {
         for remoteRecord in remoteRecords {
             guard let remoteDocumentID = remoteRecord.remoteDocumentId else { continue }
 
+            if localRecords.contains(where: { $0.pendingDeletion && $0.id == remoteRecord.id }) { continue }
             if let existing = localByRemoteDocumentId[remoteDocumentID] {
                 if existing.lastSyncedAt == nil {
                     existing.lastSyncedAt = Date()
@@ -177,16 +197,6 @@ final class WritingRecordSyncCoordinator: ObservableObject {
             didChange = true
         }
 
-        let remoteDocumentIds = Set(remoteRecords.compactMap(\.remoteDocumentId))
-        let orphanedRecords = localRecords.filter {
-            guard let remoteDocumentId = $0.remoteDocumentId, !remoteDocumentId.isEmpty else { return false }
-            return !remoteDocumentIds.contains(remoteDocumentId)
-        }
-        for orphanedRecord in orphanedRecords {
-            modelContext.delete(orphanedRecord)
-            didChange = true
-        }
-
         if didChange {
             try modelContext.save()
         }
@@ -194,7 +204,7 @@ final class WritingRecordSyncCoordinator: ObservableObject {
 
     private func uploadPendingRecords(for userID: String, modelContext: ModelContext) async throws {
         let pendingRecords = try fetchAllRecords(modelContext: modelContext).filter {
-            $0.ownerUserId == userID && $0.remoteDocumentId == nil && !inFlightRecordUploads.contains($0.id)
+            $0.ownerUserId == userID && !$0.pendingDeletion && $0.remoteDocumentId == nil && !inFlightRecordUploads.contains($0.id)
         }
 
         for record in pendingRecords {
@@ -203,7 +213,7 @@ final class WritingRecordSyncCoordinator: ObservableObject {
     }
 
     private func upload(record: WritingRecord, userID: String, modelContext: ModelContext) async throws {
-        guard record.remoteDocumentId == nil else { return }
+        guard !record.pendingDeletion, record.remoteDocumentId == nil else { return }
         guard !inFlightRecordUploads.contains(record.id) else { return }
 
         inFlightRecordUploads.insert(record.id)
@@ -211,6 +221,7 @@ final class WritingRecordSyncCoordinator: ObservableObject {
 
         let remoteDocumentId = try await service.createRecord(from: record, for: userID)
         record.remoteDocumentId = remoteDocumentId
+        if record.pendingDeletion { Task { await syncForAuthenticatedUser(userID: userID, modelContext: modelContext) } }
         record.lastSyncedAt = Date()
         try modelContext.save()
     }
@@ -232,6 +243,6 @@ final class WritingRecordSyncCoordinator: ObservableObject {
 extension Array where Element == WritingRecord {
     func records(for userID: String?) -> [WritingRecord] {
         guard let userID, !userID.isEmpty else { return [] }
-        return filter { $0.ownerUserId == userID }
+        return filter { $0.ownerUserId == userID && !$0.pendingDeletion }
     }
 }

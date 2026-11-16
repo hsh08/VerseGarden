@@ -94,6 +94,8 @@ struct BibleReaderView: View {
     @State private var transientHighlightOpacity = 0.0
     @State private var highlightTask: Task<Void, Never>?
     @State private var presentedSheet: BibleReaderSheet?
+    @Environment(\.prayerRouting) private var prayerRouting
+    @State private var pendingPrayerVerse: LocalBibleVerse?
     @State private var selectedVerse: LocalBibleVerse?
     @State private var pendingWritingVerse: LocalBibleVerse?
     @State private var fullScreenWritingVerse: LocalBibleVerse?
@@ -172,12 +174,15 @@ struct BibleReaderView: View {
         }
         .sheet(item: $selectedVerse, onDismiss: presentPendingWriting) { verse in
             NavigationStack {
-                BibleReaderVerseSheet(verse: verse) {
+                BibleReaderVerseSheet(verse: verse, onPray: {
+                    pendingPrayerVerse = verse
+                    selectedVerse = nil
+                }) {
                     pendingWritingVerse = verse
                     selectedVerse = nil
                 }
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
         .fullScreenCover(item: $fullScreenWritingVerse) { verse in
@@ -523,6 +528,11 @@ struct BibleReaderView: View {
     }
 
     private func presentPendingWriting() {
+        if let pendingPrayerVerse {
+            self.pendingPrayerVerse = nil
+            prayerRouting?.destination = .compose(pendingPrayerVerse)
+            return
+        }
         guard let pendingWritingVerse else { return }
         self.pendingWritingVerse = nil
         fullScreenWritingVerse = pendingWritingVerse
@@ -596,6 +606,7 @@ private struct BibleReaderVerseSheet: View {
     @EnvironmentObject private var gardenActivityStore: GardenActivityStore
 
     let verse: LocalBibleVerse
+    let onPray: () -> Void
     let onWrite: () -> Void
 
     private var isSaved: Bool { likedVerseStore.isLiked(verse) }
@@ -620,6 +631,12 @@ private struct BibleReaderVerseSheet: View {
                 Rectangle()
                     .fill(AppColors.scriptureAccent.opacity(0.28))
                     .frame(height: 1)
+
+                Button(action: onPray) {
+                    Label("이 말씀으로 기도하기", systemImage: "hands.sparkles")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .foregroundStyle(AppColors.gardenDeep)
 
                 Button(action: onWrite) {
                     Label("필사하기", systemImage: "pencil")

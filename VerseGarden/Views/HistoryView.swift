@@ -276,19 +276,7 @@ struct HistoryView: View {
     }
 
     private func deleteRecord(_ record: WritingRecord) {
-        let remoteDocumentId = record.remoteDocumentId
-        let ownerUserId = record.ownerUserId
-
-        Task {
-            let didDeleteRemote = await syncCoordinator.deleteRecordIfNeeded(
-                remoteDocumentId: remoteDocumentId,
-                ownerUserId: ownerUserId,
-                userID: authViewModel.currentUser?.uid
-            )
-            guard didDeleteRemote else { return }
-            modelContext.delete(record)
-            try? modelContext.save()
-        }
+        syncCoordinator.remove(record, owner: authViewModel.currentUser?.uid, context: modelContext)
     }
 
     private var deleteAlertBinding: Binding<Bool> {

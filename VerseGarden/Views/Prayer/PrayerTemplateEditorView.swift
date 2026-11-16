@@ -8,6 +8,7 @@ struct PrayerTemplateEditorView: View {
     @EnvironmentObject private var authViewModel: AuthViewModel
     @EnvironmentObject private var prayerSyncCoordinator: PrayerSyncCoordinator
 
+    @State private var saveError = false
     private let template: PrayerTemplate?
     @State private var title: String
     @State private var bodyText: String
@@ -43,6 +44,7 @@ struct PrayerTemplateEditorView: View {
         }
         .navigationTitle(template == nil ? "기도문 만들기" : "기도문 수정")
         .background(GardenTheme.background)
+        .alert("기도문을 저장하지 못했어요.", isPresented: $saveError) { Button("확인") {} }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button("취소") { dismiss() }
@@ -59,40 +61,23 @@ struct PrayerTemplateEditorView: View {
 
     private func save() {
         guard trimmedTitle.count >= 2, trimmedBody.count >= 2 else { return }
-        if let template {
-            template.title = trimmedTitle
-            template.bodyText = trimmedBody
-            template.category = category.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : category.trimmingCharacters(in: .whitespacesAndNewlines)
-            template.updatedAt = Date()
-            try? modelContext.save()
-            if let userID = authViewModel.currentUser?.uid {
-                Task {
-                    await prayerSyncCoordinator.updateTemplateIfNeeded(
-                        localTemplateID: template.id,
-                        userID: userID,
-                        modelContext: modelContext
-                    )
-                }
-            }
-        } else {
-            let newTemplate = PrayerTemplate(
-                ownerUserId: authViewModel.currentUser?.uid ?? "",
-                title: trimmedTitle,
-                bodyText: trimmedBody,
-                category: category.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : category.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-            modelContext.insert(newTemplate)
-            try? modelContext.save()
-            if let userID = authViewModel.currentUser?.uid {
-                Task {
-                    await prayerSyncCoordinator.uploadTemplateIfNeeded(
-                        localTemplateID: newTemplate.id,
-                        userID: userID,
-                        modelContext: modelContext
-                    )
-                }
-            }
+        guard let uid = authViewModel.currentUser?.uid else { return }
+        let item = template ?? PrayerTemplate(ownerUserId: uid, title: trimmedTitle, bodyText: trimmedBody)
+        guard item.ownerUserId == uid, !item.isDefaultTemplate else { return }
+        item.title = trimmedTitle
+        item.bodyText = trimmedBody
+        let trimmedCategory = category.trimmingCharacters(in: .whitespacesAndNewlines)
+        item.category = trimmedCategory.isEmpty ? nil : trimmedCategory
+        item.updatedAt = Date()
+        item.needsUpload = true
+        if template == nil { modelContext.insert(item) }
+        do {
+            try modelContext.save()
+            prayerSyncCoordinator.schedule(uid, modelContext)
+            dismiss()
+        } catch {
+            modelContext.rollback()
+            saveError = true
         }
-        dismiss()
     }
 }

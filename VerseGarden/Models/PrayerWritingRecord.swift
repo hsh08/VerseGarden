@@ -6,11 +6,14 @@ final class PrayerWritingRecord {
     @Attribute(.unique) var id: UUID
     var ownerUserId: String
     var remoteDocumentId: String?
+    var needsUpload: Bool = false
+    var pendingDeletion: Bool = false
     var lastSyncedAt: Date?
     var createdAt: Date
     var updatedAt: Date
     var date: Date
     var completedAt: Date
+    var contextData: Data?
     var sourceType: String
     var templateLocalId: UUID?
     var templateRemoteId: String?
@@ -60,6 +63,6 @@ enum PrayerSourceType: String {
 extension Array where Element == PrayerWritingRecord {
     func records(for userID: String?) -> [PrayerWritingRecord] {
         guard let userID, !userID.isEmpty else { return [] }
-        return filter { $0.ownerUserId == userID }
+        return filter { $0.ownerUserId == userID && !$0.pendingDeletion }
     }
 }

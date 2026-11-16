@@ -36,6 +36,8 @@ struct VerseGardenApp: App {
             MyVerseListItem.self,
             ScriptureWritingPlan.self,
             PlanDayAssignment.self,
+            PrayerTopic.self,
+            PrayerDraft.self,
             PrayerTemplate.self,
             PrayerWritingRecord.self
         ])
@@ -100,6 +102,8 @@ private struct AppSceneRootView: View {
     }
 
     private func configureStoreSyncCallbacks() {
+        syncCoordinator.garden = gardenActivityStore
+        prayerSyncCoordinator.garden = gardenActivityStore
         likedVerseStore.onLikeChanged = { verseId, isLiked in
             Task { @MainActor in
                 await likedVerseSyncCoordinator.syncChange(
@@ -268,7 +272,7 @@ private struct AppRootView: View {
         } else if let currentUser = authViewModel.currentUser,
                   let profile = userProfileStore.profile {
             if profile.onboardingCompleted {
-                RootTabView()
+                RootTabView().id(currentUser.uid)
             } else {
                 OnboardingView {
                     await userProfileStore.completeOnboarding(
@@ -288,6 +292,9 @@ struct RootTabView: View {
     @EnvironmentObject private var deepLinkRouter: VerseGardenDeepLinkRouter
     @State private var selectedTab: AppTab = .home
     @State private var versePath = NavigationPath()
+    @State private var prayerPath = NavigationPath()
+    @State private var prayerRoot = UUID()
+    @State private var prayerRouting = PrayerRouting()
 
     init() {
         Self.configureTabBarAppearance()
@@ -311,9 +318,13 @@ struct RootTabView: View {
                 Label("성경", systemImage: "book.closed.fill")
             }
 
-            NavigationStack {
+            NavigationStack(path: $prayerPath) {
                 PrayerHomeView()
+                    .navigationDestination(for: PrayerVerseRoute.self) { route in
+                        PrayerComposerView(verse: route.verse)
+                    }
             }
+            .id(prayerRoot)
             .tag(AppTab.prayer)
             .tabItem {
                 Label("기도", systemImage: "hands.sparkles")
@@ -341,6 +352,24 @@ struct RootTabView: View {
             .tag(AppTab.profile)
             .tabItem {
                 Label("프로필", systemImage: "person")
+            }
+        }
+        .environment(\.prayerRouting, prayerRouting)
+        .onChange(of: prayerRouting.destination) { _, destination in
+            guard let destination else { return }
+            prayerRouting.destination = nil
+            switch destination {
+            case .compose(let verse):
+                prayerRoot = UUID()
+                prayerPath = NavigationPath()
+                prayerPath.append(PrayerVerseRoute(verse: verse))
+                selectedTab = .prayer
+            case .home:
+                prayerPath = NavigationPath()
+                prayerRoot = UUID()
+                selectedTab = .prayer
+            case .scripture(let id):
+                openVerse(verseID: id) { .detail($0) }
             }
         }
         .tint(GardenTheme.secondary)
@@ -445,4 +474,23 @@ private enum AppTab {
     case home
     case garden
     case profile
+}
+
+
+private struct PrayerVerseRoute: Hashable {
+    let verse: LocalBibleVerse
+}
+
+@Observable
+final class PrayerRouting {
+    enum Destination: Equatable {
+        case compose(LocalBibleVerse)
+        case home
+        case scripture(String)
+    }
+    var destination: Destination?
+}
+
+extension EnvironmentValues {
+    @Entry var prayerRouting: PrayerRouting?
 }

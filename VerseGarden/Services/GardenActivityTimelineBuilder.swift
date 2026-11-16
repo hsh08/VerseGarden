@@ -16,13 +16,10 @@ enum GardenActivityTimelineBuilder {
             + likedVerseRecords.map { verseLikedActivity(from: $0) }
 
         let localFallbackActivities = activityLog.filter { activity in
-            shouldIncludeLocalActivity(activity, sourceActivities: derivedActivities, calendar: calendar)
+            shouldIncludeLocalActivity(activity, sourceActivities: derivedActivities)
         }
 
-        return deduplicated(
-            activities: localFallbackActivities + derivedActivities,
-            calendar: calendar
-        )
+        return deduplicated(activities: derivedActivities + localFallbackActivities)
         .sorted { $0.createdAt > $1.createdAt }
     }
 
@@ -159,30 +156,29 @@ enum GardenActivityTimelineBuilder {
 
     private static func shouldIncludeLocalActivity(
         _ activity: GardenActivity,
-        sourceActivities: [GardenActivity],
-        calendar: Calendar
+        sourceActivities: [GardenActivity]
     ) -> Bool {
         if activity.type == .verseRead {
             return true
         }
 
+        // A linked log is a mirror. Its source owns the count, including while a deletion is pending.
+        if let source = activity.sourceId, !source.isEmpty { return false }
+        if activity.type == .verseLiked, activity.verseId != nil { return false }
+
         return !sourceActivities.contains { sourceActivity in
-            sourceActivityCoversLocalActivity(sourceActivity, activity, calendar: calendar)
+            sourceActivityCoversLocalActivity(sourceActivity, activity)
         }
     }
 
     private static func sourceActivityCoversLocalActivity(
         _ sourceActivity: GardenActivity,
-        _ localActivity: GardenActivity,
-        calendar: Calendar
+        _ localActivity: GardenActivity
     ) -> Bool {
         guard sourceActivity.type == localActivity.type else { return false }
 
-        if let sourceId = localActivity.sourceId,
-           !sourceId.isEmpty,
-           sourceActivity.sourceId == sourceId {
-            return true
-        }
+        // Older logs without a source ID can only be matched when the event time agrees.
+        guard sourceActivity.createdAt == localActivity.createdAt else { return false }
 
         switch localActivity.type {
         case .verseRead:
@@ -190,83 +186,26 @@ enum GardenActivityTimelineBuilder {
         case .verseLiked:
             return sourceActivity.verseId == localActivity.verseId
         case .qtCompleted:
-            return calendar.isDate(sourceActivity.createdAt, inSameDayAs: localActivity.createdAt)
+            return sourceActivity.verseId == localActivity.verseId
         case .scriptureCopy:
-            guard calendar.isDate(sourceActivity.createdAt, inSameDayAs: localActivity.createdAt) else {
-                return false
-            }
             if let verseId = localActivity.verseId, !verseId.isEmpty {
                 return sourceActivity.verseId == verseId
             }
             return sourceActivity.reference == localActivity.reference
         case .prayer:
-            return calendar.isDate(sourceActivity.createdAt, inSameDayAs: localActivity.createdAt)
-                && sourceActivity.contentPreview == localActivity.contentPreview
+            return sourceActivity.contentPreview == localActivity.contentPreview
         }
     }
 
-    private static func deduplicated(activities: [GardenActivity], calendar: Calendar) -> [GardenActivity] {
-        var seenSourceKeys = Set<String>()
-        var seenFallbackKeys = Set<String>()
-        var seenQTDays = Set<TimeInterval>()
-        var seenScriptureCopyKeys = Set<String>()
-        var seenVerseLikedKeys = Set<String>()
+    private static func deduplicated(activities: [GardenActivity]) -> [GardenActivity] {
+        var seen = Set<String>()
         var result: [GardenActivity] = []
-
-        for activity in activities.sorted(by: activityPrioritySort) {
-            let day = calendar.startOfDay(for: activity.createdAt).timeIntervalSince1970
-            if activity.type == .qtCompleted {
-                guard seenQTDays.insert(day).inserted else { continue }
-            }
-
-            if activity.type == .scriptureCopy {
-                let identity = activity.verseId ?? activity.reference ?? activity.title
-                let key = "\(identity.normalizedGardenIdentity)|\(day)"
-                guard seenScriptureCopyKeys.insert(key).inserted else { continue }
-            }
-
-            if activity.type == .verseLiked {
-                let identity = activity.verseId ?? activity.reference ?? activity.title
-                let key = identity.normalizedGardenIdentity
-                guard seenVerseLikedKeys.insert(key).inserted else { continue }
-            }
-
-            if let sourceId = activity.sourceId, !sourceId.isEmpty {
-                let key = "\(activity.type.rawValue)|source|\(sourceId)"
-                guard seenSourceKeys.insert(key).inserted else { continue }
-                result.append(activity)
-                continue
-            }
-
-            let identity = activity.verseId ?? activity.reference ?? activity.title
-            let key = "\(activity.type.rawValue)|\(identity)|\(day)"
-            guard seenFallbackKeys.insert(key).inserted else { continue }
-            result.append(activity)
+        for activity in activities {
+            let identity = activity.sourceId.flatMap { $0.isEmpty ? nil : $0 } ?? activity.id
+            let key = "\(activity.type.rawValue)|\(identity)"
+            if seen.insert(key).inserted { result.append(activity) }
         }
-
         return result
     }
 
-    private nonisolated static func activityPrioritySort(lhs: GardenActivity, rhs: GardenActivity) -> Bool {
-        if lhs.type != rhs.type {
-            return lhs.createdAt > rhs.createdAt
-        }
-
-        // SwiftData-derived records carry sourceId and should win over mirrored log entries for the same source.
-        let lhsHasSource = lhs.sourceId?.isEmpty == false
-        let rhsHasSource = rhs.sourceId?.isEmpty == false
-        if lhsHasSource != rhsHasSource {
-            return lhsHasSource
-        }
-
-        return lhs.createdAt > rhs.createdAt
-    }
-}
-
-private extension String {
-    var normalizedGardenIdentity: String {
-        trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: " ", with: "")
-            .lowercased()
-    }
 }

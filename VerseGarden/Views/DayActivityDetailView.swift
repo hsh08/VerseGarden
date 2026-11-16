@@ -23,15 +23,13 @@ struct DayActivityDetailView: View {
     private let calendar = Calendar.current
 
     private var bibleRecords: [WritingRecord] {
-        deduplicatedBibleRecords(
-            records.records(for: authViewModel.currentUser?.uid)
-                .filter { calendar.isDate($0.date, inSameDayAs: date) }
-        )
+        records.records(for: authViewModel.currentUser?.uid)
+            .filter { calendar.isDate($0.completedAt, inSameDayAs: date) }
     }
 
     private var dayPrayerRecords: [PrayerWritingRecord] {
         prayerRecords.records(for: authViewModel.currentUser?.uid)
-            .filter { calendar.isDate($0.date, inSameDayAs: date) }
+            .filter { calendar.isDate($0.completedAt, inSameDayAs: date) }
     }
 
     private var groupedBibleRecords: [DayBibleRecordGroup] {
@@ -59,11 +57,15 @@ struct DayActivityDetailView: View {
 
     private var dayGardenActivities: [GardenActivity] {
         GardenActivityTimelineBuilder.activities(timelineActivities, on: date, calendar: calendar)
-            .filter { $0.type == .qtCompleted || $0.type == .verseLiked }
+            .filter { activity in
+                activity.type == .qtCompleted || activity.type == .verseLiked ||
+                    (activity.type.countsTowardGardenGrowth && activity.sourceId?.isEmpty != false)
+            }
     }
 
     private var groupedGardenActivities: [DayGardenActivityGroup] {
         [
+            DayGardenActivityGroup(kind: .legacy, activities: dayGardenActivities.filter { $0.type == .prayer || $0.type == .scriptureCopy }),
             DayGardenActivityGroup(
                 kind: .qt,
                 activities: dayGardenActivities.filter { $0.type == .qtCompleted }
@@ -85,10 +87,12 @@ struct DayActivityDetailView: View {
     }
 
     private var summaryStats: [(String, String)] {
+        let legacyCopies = dayGardenActivities.filter { $0.type == .scriptureCopy }.count
+        let legacyPrayers = dayGardenActivities.filter { $0.type == .prayer }.count
         var stats: [(String, String)] = [
             ("총 기록 수", "\(totalRecordCount)개"),
-            ("말씀 기록 수", "\(bibleRecords.count)개"),
-            ("기도 기록 수", "\(dayPrayerRecords.count)개"),
+            ("말씀 기록 수", "\(bibleRecords.count + legacyCopies)개"),
+            ("기도 기록 수", "\(dayPrayerRecords.count + legacyPrayers)개"),
             ("QT 기록 수", "\(dayGardenActivities.filter { $0.type == .qtCompleted }.count)개"),
             ("말씀 저장 수", "\(dayGardenActivities.filter { $0.type == .verseLiked }.count)개")
         ]
@@ -109,8 +113,6 @@ struct DayActivityDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: GardenTheme.sectionSpacing) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("하루 기록")
-                        .font(.largeTitle.bold())
                     Text("기록을 눌러 수정하거나 삭제할 수 있습니다.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -118,7 +120,7 @@ struct DayActivityDetailView: View {
 
                 GardenCard {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(date.formatted(.dateTime.year().month().day()))
+                        Text(date.formatted(.dateTime.year().month().day().locale(Locale(identifier: "ko_KR"))))
                             .font(.title3.bold())
                         Text("말씀, QT, 기도 기록을 함께 확인합니다.")
                             .font(.subheadline)
@@ -152,7 +154,10 @@ struct DayActivityDetailView: View {
             }
             .padding(20)
         }
+        .navigationTitle("하루 기록")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(AppColors.background, for: .navigationBar)
+        .toolbarBackgroundVisibility(.visible, for: .navigationBar)
         .background(GardenTheme.background)
         .sheet(item: $editingBibleRecord) { record in
             NavigationStack {
@@ -161,7 +166,7 @@ struct DayActivityDetailView: View {
         }
         .sheet(item: $editingPrayerRecord) { record in
             NavigationStack {
-                PrayerComposerView(record: record)
+                PrayerRecordDetail(record: record, beforeReading: { editingPrayerRecord = nil })
             }
         }
         .alert("말씀 기록을 삭제하시겠습니까?", isPresented: deleteBibleAlertBinding) {
@@ -295,7 +300,7 @@ struct DayActivityDetailView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("\(record.book) \(record.chapter):\(record.verse)")
                             .font(.headline)
-                        Text(record.completedAt.formatted(date: .omitted, time: .shortened))
+                        Text(record.completedAt.formatted(.dateTime.hour().minute().locale(Locale(identifier: "ko_KR"))))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -338,7 +343,7 @@ struct DayActivityDetailView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(record.titleSnapshot)
                             .font(.headline)
-                        Text(record.completedAt.formatted(date: .omitted, time: .shortened))
+                        Text(record.completedAt.formatted(.dateTime.hour().minute().locale(Locale(identifier: "ko_KR"))))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -354,7 +359,7 @@ struct DayActivityDetailView: View {
                         .clipShape(Capsule())
                 }
 
-                Text(record.userText.isEmpty ? record.originalText : record.userText)
+                Text(record.userText.isEmpty ? "마음으로 드린 기도" : record.userText)
                     .font(.subheadline)
                     .foregroundStyle(.primary)
                     .lineLimit(3)
@@ -389,7 +394,7 @@ struct DayActivityDetailView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(activity.reference ?? activity.title)
                             .font(.headline)
-                        Text(activity.createdAt.formatted(date: .omitted, time: .shortened))
+                        Text(activity.createdAt.formatted(.dateTime.hour().minute().locale(Locale(identifier: "ko_KR"))))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -428,18 +433,6 @@ struct DayActivityDetailView: View {
         }
     }
 
-    private func deduplicatedBibleRecords(_ records: [WritingRecord]) -> [WritingRecord] {
-        var seenKeys = Set<String>()
-        return records
-            .sorted { $0.completedAt > $1.completedAt }
-            .filter { record in
-                let key = record.verseId.isEmpty
-                    ? "\(record.book)-\(record.chapter)-\(record.verse)"
-                    : record.verseId
-                return seenKeys.insert(key.normalizedDayRecordKey).inserted
-            }
-    }
-
     private func sourceBadgeColor(for kind: DayRecordGroupKind) -> Color {
         switch kind {
         case .plan:
@@ -454,6 +447,7 @@ struct DayActivityDetailView: View {
             return GardenTheme.secondary
         case .qt:
             return GardenTheme.primary
+        case .legacy: return GardenTheme.secondary
         case .savedVerse:
             return .pink
         }
@@ -530,33 +524,15 @@ struct DayActivityDetailView: View {
 
     private func confirmBibleDelete() {
         guard let record = deletingBibleRecord else { return }
-        let remoteDocumentId = record.remoteDocumentId
-        let ownerUserId = record.ownerUserId
         deletingBibleRecord = nil
-
-        Task {
-            let didDeleteRemote = await syncCoordinator.deleteRecordIfNeeded(
-                remoteDocumentId: remoteDocumentId,
-                ownerUserId: ownerUserId,
-                userID: authViewModel.currentUser?.uid
-            )
-            guard didDeleteRemote else { return }
-            modelContext.delete(record)
-            try? modelContext.save()
-        }
+        syncCoordinator.remove(record, owner: authViewModel.currentUser?.uid, context: modelContext)
     }
 
     private func confirmPrayerDelete() {
         guard let record = deletingPrayerRecord else { return }
         deletingPrayerRecord = nil
 
-        Task {
-            await prayerSyncCoordinator.deleteRecordIfNeeded(
-                localRecordID: record.id,
-                userID: authViewModel.currentUser?.uid,
-                modelContext: modelContext
-            )
-        }
+        prayerSyncCoordinator.remove(record, owner: authViewModel.currentUser?.uid, context: modelContext)
     }
 }
 
@@ -589,6 +565,7 @@ private enum DayRecordGroupKind: String, Hashable, Identifiable {
     case prayer
     case qt
     case savedVerse
+    case legacy
 
     static let bibleGroups: [DayRecordGroupKind] = [.plan, .verseList, .theme, .freeBible]
 
@@ -608,6 +585,7 @@ private enum DayRecordGroupKind: String, Hashable, Identifiable {
             return "기도 기록"
         case .qt:
             return "QT 기록"
+        case .legacy: return "이전 활동 기록"
         case .savedVerse:
             return "말씀 저장"
         }
@@ -627,16 +605,9 @@ private enum DayRecordGroupKind: String, Hashable, Identifiable {
             return "기도"
         case .qt:
             return "QT"
+        case .legacy: return "이전 활동 기록"
         case .savedVerse:
             return "저장"
         }
-    }
-}
-
-private extension String {
-    var normalizedDayRecordKey: String {
-        trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: " ", with: "")
-            .lowercased()
     }
 }

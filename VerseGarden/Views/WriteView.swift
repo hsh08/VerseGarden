@@ -6,7 +6,6 @@ struct WriteView: View {
     @EnvironmentObject private var authViewModel: AuthViewModel
     @EnvironmentObject private var syncCoordinator: WritingRecordSyncCoordinator
     @EnvironmentObject private var writingPlanSyncCoordinator: WritingPlanSyncCoordinator
-    @EnvironmentObject private var gardenActivityStore: GardenActivityStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
 
@@ -291,18 +290,6 @@ struct WriteView: View {
         }
 
         lastSavedVerseID = currentVerse.id
-        if reusablePlanRecord == nil {
-            gardenActivityStore.addActivity(
-                type: .scriptureCopy,
-                title: GardenActivityType.scriptureCopy.displayTitle,
-                verseId: currentVerse.id,
-                reference: "\(currentVerse.book) \(currentVerse.chapter):\(currentVerse.verse)",
-                contentPreview: currentVerse.text,
-                sourceId: record.id.uuidString,
-                createdAt: record.completedAt
-            )
-        }
-
         if let userID = authViewModel.currentUser?.uid {
             Task {
                 if record.remoteDocumentId == nil {
@@ -380,7 +367,7 @@ struct WriteView: View {
             sortBy: [SortDescriptor(\.completedAt, order: .reverse)]
         )
 
-        let records = (try? modelContext.fetch(descriptor)) ?? []
+        let records = ((try? modelContext.fetch(descriptor)) ?? []).records(for: ownerUserId)
 
         if let planAwareRecord = records.first(where: { record in
             record.ownerUserId == ownerUserId

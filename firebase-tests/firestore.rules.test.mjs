@@ -875,3 +875,32 @@ test("collection list/query permissions are distinct from document get permissio
 test("test harness is using the isolated emulator project", () => {
   assert.equal(projectId, "versegarden-rules-test");
 });
+
+test("prayer topics belong to their path owner, including edits and deletion", async () => {
+  const path = ["users", ids.memberA, "prayerTopics", "family"];
+  const mine = doc(dbFor(ids.memberA), ...path);
+  const other = doc(dbFor(ids.memberB), ...path);
+  await assertSucceeds(setDoc(mine, { ownerUserId: ids.memberA, title: "가족" }));
+  await assertSucceeds(getDoc(mine));
+  await assertFails(getDoc(other));
+  await assertFails(getDoc(doc(anonDb(), ...path)));
+  await assertFails(updateDoc(other, { title: "other" }));
+  await assertFails(updateDoc(mine, { ownerUserId: ids.memberB }));
+  await assertFails(deleteDoc(other));
+  await assertSucceeds(deleteDoc(mine));
+});
+
+test("prayer completion and sermon notes are private to the user's record collection", async () => {
+  const path = ["users", ids.memberA, "prayerWritingRecords", "amen-session"];
+  const mine = doc(dbFor(ids.memberA), ...path);
+  await assertSucceeds(setDoc(mine, {
+    ownerUserId: ids.memberA, localId: "amen-session", userText: "",
+    prayerContext: { sermonTitle: "기도", sermonNote: "메모" }
+  }));
+  await assertFails(getDoc(doc(anonDb(), ...path)));
+  const other = doc(dbFor(ids.memberB), ...path);
+  await assertFails(getDoc(other));
+  await assertFails(updateDoc(other, { deleted: true }));
+  await assertFails(deleteDoc(other));
+  await assertSucceeds(setDoc(mine, { ownerUserId: ids.memberA, deleted: true }));
+});

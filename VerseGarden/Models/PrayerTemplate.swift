@@ -6,6 +6,8 @@ final class PrayerTemplate {
     @Attribute(.unique) var id: UUID
     var ownerUserId: String
     var remoteDocumentId: String?
+    var needsUpload: Bool = false
+    var pendingDeletion: Bool = false
     var lastSyncedAt: Date?
     var createdAt: Date
     var updatedAt: Date
@@ -48,10 +50,10 @@ final class PrayerTemplate {
 extension Array where Element == PrayerTemplate {
     func userTemplates(for userID: String?) -> [PrayerTemplate] {
         guard let userID, !userID.isEmpty else { return [] }
-        return filter { !$0.isDefaultTemplate && $0.ownerUserId == userID && !$0.isArchived }
+        return filter { !$0.isDefaultTemplate && $0.ownerUserId == userID && !$0.isArchived && !$0.pendingDeletion }
     }
 
     var defaultTemplates: [PrayerTemplate] {
-        filter { $0.isDefaultTemplate && !$0.isArchived }
+        filter { $0.isDefaultTemplate && !$0.isArchived && !$0.pendingDeletion }
     }
 }

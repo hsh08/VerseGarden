@@ -17,7 +17,7 @@ struct FirestoreWritingRecordService {
                 .collection("users")
                 .document(userID)
                 .collection("writingRecords")
-                .getDocuments { snapshot, error in
+                .getDocuments(source: .server) { snapshot, error in
                     if let error {
                         continuation.resume(throwing: error)
                     } else if let snapshot {
@@ -28,6 +28,7 @@ struct FirestoreWritingRecordService {
                 }
         }
 
+        guard !snapshot.metadata.isFromCache, !snapshot.metadata.hasPendingWrites else { throw FirestoreSyncError.invalidSnapshot }
         let records: [WritingRecord] = snapshot.documents.compactMap { document in
             let data = document.data()
 
@@ -62,6 +63,7 @@ struct FirestoreWritingRecordService {
             )
         }
 
+        guard records.count == snapshot.documents.count else { throw FirestoreSyncError.invalidSnapshot }
         return records
     }
 
@@ -101,7 +103,7 @@ struct FirestoreWritingRecordService {
         if let planDocumentId = deterministicPlanDocumentId(for: record) {
             reference = collection.document(planDocumentId)
         } else {
-            reference = collection.document()
+            reference = collection.document(record.id.uuidString)
         }
 
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -162,7 +164,14 @@ struct FirestoreWritingRecordService {
         }
     }
 
-    func deleteRecord(recordId: String, for userID: String) async throws {
+    func confirmMissing(_ key: String, owner: String) async throws -> Bool {
+        guard Auth.auth().currentUser?.uid == owner else { throw FirestoreSyncError.notAuthenticated }
+        let ref = database.collection("users").document(owner).collection("writingRecords").document(key)
+        let snapshot = try await ref.getDocument(source: .server)
+        return !snapshot.metadata.isFromCache && !snapshot.metadata.hasPendingWrites && !snapshot.exists
+    }
+
+    func deleteRecord(recordId: String, localID: UUID, for userID: String) async throws {
         guard let currentUID = Auth.auth().currentUser?.uid,
               !userID.isEmpty,
               !recordId.isEmpty,
@@ -176,13 +185,17 @@ struct FirestoreWritingRecordService {
             .collection("writingRecords")
             .document(recordId)
 
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            document.delete { error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume(returning: ())
-                }
+        // A plan assignment may have been completed again using the same remote path.
+        _ = try await database.runTransaction { transaction, errorPointer -> Any? in
+            do {
+                let snapshot = try transaction.getDocument(document)
+                if let raw = snapshot.data()?["localId"] as? String,
+                   let currentID = UUID(uuidString: raw), currentID != localID { return true }
+                if snapshot.exists { transaction.deleteDocument(document) }
+                return true
+            } catch {
+                errorPointer?.pointee = error as NSError
+                return nil
             }
         }
     }

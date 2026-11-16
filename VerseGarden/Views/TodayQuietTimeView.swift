@@ -2,7 +2,6 @@ import SwiftUI
 
 struct TodayQuietTimeView: View {
     @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var gardenActivityStore: GardenActivityStore
     @EnvironmentObject private var qtStore: QTStore
     @EnvironmentObject private var communityQTSubmissionCoordinator: CommunityQTSubmissionCoordinator
 
@@ -438,18 +437,6 @@ struct TodayQuietTimeView: View {
             reflectionAnswer: reflectionAnswer,
             applicationText: applicationText,
             prayerText: prayerText
-        )
-
-        gardenActivityStore.addActivity(
-            type: .qtCompleted,
-            title: GardenActivityType.qtCompleted.displayTitle,
-            verseId: completedRecord.verseId,
-            reference: completedRecord.reference,
-            contentPreview: completedRecord.reflectionAnswer.trimmedForQT.isEmpty
-                ? completedRecord.verseText
-                : completedRecord.reflectionAnswer,
-            sourceId: completedRecord.id,
-            createdAt: completedRecord.completedAt ?? Date()
         )
 
         completionMessage = "오늘의 QT가 Garden에 심겼어요."

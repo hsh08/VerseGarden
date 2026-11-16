@@ -5,6 +5,7 @@ import SwiftData
 final class WritingRecord {
     @Attribute(.unique) var id: UUID
     var ownerUserId: String
+    var pendingDeletion: Bool = false
     var remoteDocumentId: String?
     var lastSyncedAt: Date?
     var date: Date

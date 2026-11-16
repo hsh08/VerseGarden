@@ -2,220 +2,118 @@ import FirebaseAuth
 import SwiftData
 import SwiftUI
 
-struct PrayerHomeView: View {
-    @EnvironmentObject private var authViewModel: AuthViewModel
-    @EnvironmentObject private var prayerSyncCoordinator: PrayerSyncCoordinator
-    @Environment(\.modelContext) private var modelContext
-    @Query(sort: \PrayerTemplate.updatedAt, order: .reverse) private var templates: [PrayerTemplate]
-
-    private var currentUserTemplates: [PrayerTemplate] {
-        templates.userTemplates(for: authViewModel.currentUser?.uid)
-    }
-
-    private var defaultTemplates: [PrayerTemplate] {
-        templates.defaultTemplates
-    }
+struct PrayerPage<Content: View>: View {
+    @ViewBuilder let content: Content
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                GardenCard(
-                    accentGradient: LinearGradient(
-                        colors: [GardenTheme.tertiary.opacity(0.34), GardenTheme.primary.opacity(0.24)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                ) {
-                    HStack(alignment: .top, spacing: 14) {
-                        Image(systemName: "hands.sparkles.fill")
-                            .font(.title3)
-                            .foregroundStyle(GardenTheme.tertiary)
-                            .frame(width: 44, height: 44)
-                            .background(Color.white.opacity(0.62))
-                            .clipShape(Circle())
+            VStack(alignment: .leading, spacing: AppSpacing.section) { content }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, AppSpacing.screenHorizontal)
+                .padding(.top, AppSpacing.medium)
+                .padding(.bottom, AppSpacing.tabBarBottomPadding)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(AppColors.background)
+    }
+}
 
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("기도 루틴")
-                                .font(.title2.bold())
-                                .foregroundStyle(AppColors.primaryText)
-                            Text("오늘의 마음을 기도로 정리해보세요.")
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(AppColors.secondaryText)
-                        }
+struct PrayerHomeView: View {
+    @EnvironmentObject private var auth: AuthViewModel
+    @EnvironmentObject private var sync: PrayerSyncCoordinator
+    @Environment(\.modelContext) private var db
+    @Query(sort: \PrayerTopic.updatedAt, order: .reverse) private var topics: [PrayerTopic]
+    @Query(sort: \PrayerWritingRecord.completedAt, order: .reverse) private var allRecords: [PrayerWritingRecord]
+    @Query(sort: \PrayerDraft.updatedAt, order: .reverse) private var drafts: [PrayerDraft]
+    @State private var addingTopic = false
+    private var uid: String? { auth.currentUser?.uid }
+    private var records: [PrayerWritingRecord] { allRecords.records(for: uid) }
+    private var activeTopics: [PrayerTopic] {
+        topics.filter { $0.ownerUserId == uid && !$0.pendingDeletion && $0.status == PrayerTopicStatus.praying.rawValue }
+    }
+
+    var body: some View {
+        PrayerPage {
+            Text("오늘도 하나님께 마음을 전해보세요.")
+                .foregroundStyle(AppColors.textSecondary)
+            GardenCard {
+                VStack(alignment: .leading, spacing: AppSpacing.medium) {
+                    Label("오늘의 기도", systemImage: "hands.sparkles")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(AppColors.scriptureAccent)
+                    Text("오늘은 어떤 마음을 하나님께 전하고 싶나요?")
+                        .font(.title2.weight(.semibold)).foregroundStyle(AppColors.gardenDeep)
+                    NavigationLink { PrayerComposerView() } label: {
+                        GardenPrimaryButtonLabel(title: "자유롭게 기도하기", icon: "hands.sparkles")
                     }
-                }
-
-                VStack(alignment: .leading, spacing: 12) {
-                    GardenSectionHeader("바로 시작", subtitle: "오늘의 마음에 맞는 기도 쓰기를 선택하세요.")
-
-                    NavigationLink {
-                        PrayerTemplateEditorView()
-                    } label: {
-                        GardenPrimaryButtonLabel(title: "내 기도문 만들기", icon: "square.and.pencil")
-                    }
-                    .buttonStyle(.plain)
-
-                    NavigationLink {
-                        PrayerTemplateListView()
-                    } label: {
-                        secondaryPrayerActionLabel(title: "기도문으로 필사", subtitle: "저장한 기도문을 따라 쓰기", icon: "text.book.closed")
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                VStack(alignment: .leading, spacing: 12) {
-                    GardenSectionHeader("내 기도문", subtitle: currentUserTemplates.isEmpty ? "기도문을 심으면 이곳에 모입니다." : "저장한 기도문으로 다시 기도할 수 있습니다.")
-
-                    if currentUserTemplates.isEmpty {
-                        prayerEmptyState
-                    } else {
-                        ForEach(currentUserTemplates.prefix(3)) { template in
-                            NavigationLink {
-                                PrayerComposerView(template: template)
-                            } label: {
-                                prayerTemplateCard(template)
-                            }
-                            .buttonStyle(.plain)
-                        }
-
-                        NavigationLink("전체 기도문 보기") {
-                            PrayerTemplateListView()
-                        }
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(GardenTheme.primary)
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 12) {
-                    GardenSectionHeader("앱 제공 기도문", subtitle: "차분하게 따라 적을 수 있는 짧은 기본 기도문입니다.")
-                    ForEach(defaultTemplates.prefix(3)) { template in
-                        NavigationLink {
-                            PrayerComposerView(template: template)
-                        } label: {
-                            prayerTemplateCard(template)
-                        }
-                        .buttonStyle(.plain)
+                    NavigationLink { PrayerComposerView(pickScripture: true) } label: {
+                        Label("말씀으로 기도하기", systemImage: "book")
+                            .font(.headline).frame(maxWidth: .infinity, minHeight: 46)
+                            .background(AppColors.surfaceSecondary, in: Capsule())
                     }
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 16)
-            .padding(.bottom, AppSpacing.tabBarBottomPadding)
+
+            if let draft = drafts.first(where: { draft in
+                draft.owner == uid && draft.entry != nil &&
+                    (draft.recordID == nil || records.contains { $0.id == draft.recordID })
+            }), let entry = draft.entry {
+                NavigationLink {
+                    PrayerComposerView(record: records.first { $0.id == draft.recordID }, draft: draft)
+                } label: {
+                    GardenCard {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("이어서 기도하기", systemImage: "pencil.line").font(.subheadline)
+                            Text(entry.title.isEmpty ? "나의 기도" : entry.title).font(.headline)
+                            if !entry.body.isEmpty { Text(entry.body).lineLimit(2).foregroundStyle(AppColors.textSecondary) }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .id(draft.id)
+                .contextMenu {
+                    Button("초안 삭제", role: .destructive) {
+                        db.delete(draft)
+                        do { try db.save() } catch { db.rollback(); sync.notice = "초안을 삭제하지 못했어요." }
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: AppSpacing.small) {
+                HStack {
+                    Text("나의 기도 제목").font(AppTypography.sectionTitle)
+                    Spacer()
+                    NavigationLink("전체 보기") { PrayerTopicsView() }
+                }
+                if activeTopics.isEmpty {
+                    Text("계속 마음에 두고 기도할 제목을 남겨보세요.").foregroundStyle(AppColors.textSecondary)
+                }
+                ForEach(activeTopics.prefix(3)) { topic in
+                    NavigationLink { PrayerTopicDetail(topic: topic) } label: {
+                        PrayerTopicRow(topic: topic, recent: records.first { $0.prayerContext.topicID == topic.id }?.completedAt)
+                    }
+                }
+                Button { addingTopic = true } label: { Label("새 기도 제목 추가", systemImage: "plus.circle") }
+                    .frame(minHeight: 44)
+            }
+            VStack(alignment: .leading, spacing: AppSpacing.small) {
+                HStack {
+                    Text("기도의 기록").font(AppTypography.sectionTitle)
+                    Spacer()
+                    NavigationLink("전체 기록") { PrayerWritingHistoryView() }
+                }
+                if records.isEmpty { Text("아멘으로 마친 기도가 이곳에 모여요.").foregroundStyle(AppColors.textSecondary) }
+                ForEach(records.prefix(3)) { PrayerRecordLink(record: $0) }
+            }
+            if let notice = sync.notice {
+                Text(notice).font(.footnote)
+                Button("다시 동기화") { if let uid { sync.schedule(uid, db) } }
+            }
         }
         .navigationTitle("기도")
-        .background(GardenTheme.background)
-        .task(id: authViewModel.currentUser?.uid) {
-            prayerSyncCoordinator.seedDefaultTemplatesIfNeeded(modelContext: modelContext)
+        .tint(AppColors.gardenDeep)
+        .sheet(isPresented: $addingTopic) { NavigationStack { PrayerTopicEditor() } }
+        .task(id: uid) {
+            sync.seedDefaultTemplatesIfNeeded(modelContext: db)
+            await sync.syncForAuthenticatedUser(userID: uid, modelContext: db)
         }
-    }
-
-    private func secondaryPrayerActionLabel(title: String, subtitle: String, icon: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.headline)
-                .foregroundStyle(GardenTheme.primary)
-                .frame(width: 40, height: 40)
-                .background(GardenTheme.softFill)
-                .clipShape(RoundedRectangle(cornerRadius: AppRadius.medium, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.headline)
-                    .foregroundStyle(AppColors.primaryText)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(AppColors.secondaryText)
-            }
-
-            Spacer()
-
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(AppColors.secondaryText)
-        }
-        .frame(minHeight: 54)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .gardenCardSurface(
-            background: GardenTheme.cardBackground,
-            border: AppColors.border.opacity(0.72),
-            cornerRadius: AppRadius.button,
-            shadowRadius: 8,
-            shadowY: 3
-        )
-    }
-
-    private var prayerEmptyState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "leaf.fill")
-                .font(.title2)
-                .foregroundStyle(GardenTheme.primary)
-                .frame(width: 48, height: 48)
-                .background(GardenTheme.softFill)
-                .clipShape(Circle())
-
-            VStack(spacing: 6) {
-                Text("아직 심은 기도문이 없어요")
-                    .font(.headline)
-                    .foregroundStyle(AppColors.primaryText)
-                Text("기도문을 저장하면 다시 꺼내어 필사할 수 있어요.")
-                    .font(.subheadline)
-                    .foregroundStyle(AppColors.secondaryText)
-                    .multilineTextAlignment(.center)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 24)
-        .padding(.horizontal, 16)
-        .gardenCardSurface(
-            background: GardenTheme.cardBackground,
-            border: AppColors.border.opacity(0.72),
-            cornerRadius: AppRadius.card,
-            shadowRadius: 8,
-            shadowY: 4
-        )
-    }
-
-    private func prayerTemplateCard(_ template: PrayerTemplate) -> some View {
-        HStack(spacing: 14) {
-            RoundedRectangle(cornerRadius: AppRadius.medium, style: .continuous)
-                .fill((template.isDefaultTemplate ? GardenTheme.tertiary : GardenTheme.primary).opacity(0.13))
-                .frame(width: 48, height: 48)
-                .overlay {
-                    Image(systemName: template.isDefaultTemplate ? "sparkles" : "bookmark.fill")
-                        .font(.headline)
-                        .foregroundStyle(template.isDefaultTemplate ? GardenTheme.tertiary : GardenTheme.primary)
-                }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text(template.title)
-                    .font(.headline)
-                    .foregroundStyle(AppColors.primaryText)
-                    .lineLimit(1)
-                Text(template.bodyText)
-                    .font(.subheadline)
-                    .foregroundStyle(AppColors.secondaryText)
-                    .lineLimit(2)
-                if let category = template.category, !category.isEmpty {
-                    Text(category)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(template.isDefaultTemplate ? GardenTheme.tertiary : GardenTheme.primary)
-                }
-            }
-
-            Spacer()
-
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(AppColors.secondaryText)
-        }
-        .padding(16)
-        .gardenCardSurface(
-            background: GardenTheme.cardBackground,
-            border: AppColors.border.opacity(0.72),
-            cornerRadius: AppRadius.card,
-            shadowRadius: 8,
-            shadowY: 4
-        )
     }
 }

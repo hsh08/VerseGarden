@@ -439,6 +439,11 @@ service cloud.firestore {
         allow read, create, update, delete: if isOwner(userId);
       }
 
+      match /prayerTopics/{topicId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && request.resource.data.ownerUserId == userId;
+      }
+
       match /prayerWritingRecords/{recordId} {
         allow read, create, update, delete: if isOwner(userId);
       }

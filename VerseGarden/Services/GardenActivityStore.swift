@@ -51,6 +51,13 @@ final class GardenActivityStore: ObservableObject {
         )
     }
 
+    func removeMirror(type: GardenActivityType, id: UUID, owner: String) {
+        guard activeUserID == owner else { return }
+        let previousCount = activities.count
+        activities.removeAll { $0.type == type && $0.sourceId.flatMap(UUID.init(uuidString:)) == id }
+        if activities.count != previousCount { persistActivities() }
+    }
+
     func activities(on date: Date) -> [GardenActivity] {
         activities
             .filter { calendar.isDate($0.createdAt, inSameDayAs: date) }

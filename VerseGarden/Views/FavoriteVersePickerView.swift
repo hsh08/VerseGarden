@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct FavoriteVersePickerView: View {
+    let forPrayer: Bool
     let selectedVerseID: String?
     let onSelect: (LocalBibleVerse) -> Void
 
@@ -12,7 +13,8 @@ struct FavoriteVersePickerView: View {
 
     private let service = BibleDataService.shared
 
-    init(selectedVerseID: String?, onSelect: @escaping (LocalBibleVerse) -> Void) {
+    init(selectedVerseID: String?, forPrayer: Bool = false, onSelect: @escaping (LocalBibleVerse) -> Void) {
+        self.forPrayer = forPrayer
         self.selectedVerseID = selectedVerseID
         self.onSelect = onSelect
 
@@ -24,15 +26,15 @@ struct FavoriteVersePickerView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: GardenTheme.sectionSpacing) {
-                headerCard
+                if !forPrayer { headerCard }
                 searchSection
-                browseSection
+                if !forPrayer { browseSection }
             }
             .padding(.horizontal, 20)
             .padding(.top, 16)
             .padding(.bottom, AppSpacing.tabBarBottomPadding)
         }
-        .navigationTitle("대표 말씀 선택")
+        .navigationTitle(forPrayer ? "기도에 말씀 연결" : "대표 말씀 선택")
         .navigationBarTitleDisplayMode(.inline)
         .background(GardenTheme.background)
         .task {
@@ -115,7 +117,7 @@ struct FavoriteVersePickerView: View {
 
     private var browseSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            GardenSectionHeader("책과 장으로 찾기", subtitle: "성경 책과 장을 고른 뒤 대표 말씀을 선택합니다.")
+            GardenSectionHeader("책과 장으로 찾기", subtitle: forPrayer ? "기도에 연결할 구절을 고르세요." : "성경 책과 장을 고른 뒤 대표 말씀을 선택합니다.")
 
             GardenCard {
                 VStack(alignment: .leading, spacing: 14) {
@@ -202,7 +204,7 @@ struct FavoriteVersePickerView: View {
                     dismiss()
                 } label: {
                     HStack {
-                        Text(selectedVerseID == verse.id ? "선택됨" : "대표 말씀으로 선택")
+                        Text(selectedVerseID == verse.id ? "선택됨" : (forPrayer ? "이 말씀 연결" : "대표 말씀으로 선택"))
                             .font(.subheadline.weight(.bold))
                         Spacer()
                         Image(systemName: selectedVerseID == verse.id ? "checkmark" : "plus")

@@ -16,6 +16,7 @@ struct GrassView: View {
 
     private let calendar: Calendar = {
         var calendar = Calendar.current
+        calendar.locale = Locale(identifier: "ko_KR")
         calendar.firstWeekday = 2
         return calendar
     }()
@@ -69,10 +70,10 @@ struct GrassView: View {
         }
         .navigationTitle("잔디")
         .background(GardenTheme.background)
-        .task(id: activitySignature) {
+        .onChange(of: timelineActivities, initial: true) { _, _ in
             refreshMetrics()
         }
-        .task(id: displayedMonth) {
+        .onChange(of: displayedMonth) { _, _ in
             refreshMetrics()
         }
     }
@@ -442,26 +443,6 @@ struct GrassView: View {
         }
     }
 
-    private var activitySignature: String {
-        let uid = authViewModel.currentUser?.uid ?? ""
-        let writing = records
-            .map { "\($0.id.uuidString)-\($0.ownerUserId)-\($0.completedAt.timeIntervalSince1970)-\($0.verseId)" }
-            .joined(separator: "|")
-        let prayer = prayerRecords
-            .map { "\($0.id.uuidString)-\($0.ownerUserId)-\($0.completedAt.timeIntervalSince1970)-\($0.titleSnapshot)" }
-            .joined(separator: "|")
-        let qt = qtStore.records
-            .map { "\($0.id)-\($0.completedAt?.timeIntervalSince1970 ?? 0)-\($0.updatedAt.timeIntervalSince1970)" }
-            .joined(separator: "|")
-        let liked = likedVerseStore.getLikedVerseRecords()
-            .map { "\($0.verseId)-\($0.createdAt.timeIntervalSince1970)" }
-            .joined(separator: "|")
-        let log = gardenActivityStore.activities
-            .map { "\($0.id)-\($0.type.rawValue)-\($0.createdAt.timeIntervalSince1970)" }
-            .joined(separator: "|")
-        return "\(uid)#\(writing)#\(prayer)#\(qt)#\(liked)#\(log)"
-    }
-
     private func refreshMetrics() {
         let activities = timelineActivities
         let daySummaries = GardenActivityTimelineBuilder.daySummaries(from: activities, calendar: calendar)
@@ -477,7 +458,7 @@ struct GrassView: View {
         } else {
             monthGridDates = []
         }
-        let monthTitle = monthInterval.start.formatted(.dateTime.year().month(.wide))
+        let monthTitle = monthInterval.start.formatted(.dateTime.year().month(.wide).locale(Locale(identifier: "ko_KR")))
         let monthTotalCount = monthDates.reduce(0) { $0 + (daySummaries[calendar.startOfDay(for: $1)]?.totalCount ?? 0) }
         let monthActiveDays = monthDates.filter { (daySummaries[calendar.startOfDay(for: $0)]?.totalCount ?? 0) > 0 }.count
         let currentStreak = GardenActivityTimelineBuilder.currentStreak(from: activities, calendar: calendar)

@@ -133,20 +133,6 @@ struct EditRecordView: View {
     }
 
     private func deleteRecord() {
-        let remoteDocumentId = record.remoteDocumentId
-        let ownerUserId = record.ownerUserId
-        let record = record
-
-        Task {
-            let didDeleteRemote = await syncCoordinator.deleteRecordIfNeeded(
-                remoteDocumentId: remoteDocumentId,
-                ownerUserId: ownerUserId,
-                userID: authViewModel.currentUser?.uid
-            )
-            guard didDeleteRemote else { return }
-            modelContext.delete(record)
-            try? modelContext.save()
-            dismiss()
-        }
+        if syncCoordinator.remove(record, owner: authViewModel.currentUser?.uid, context: modelContext) { dismiss() }
     }
 }

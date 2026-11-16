@@ -991,8 +991,8 @@ struct HomeView: View {
 
     private var recordsSignature: String {
         let uid = authViewModel.currentUser?.uid ?? ""
-        let bible = records.map { "\($0.id.uuidString)-\($0.ownerUserId)-\($0.completedAt.timeIntervalSince1970)" }.joined(separator: "|")
-        let prayer = prayerRecords.map { "\($0.id.uuidString)-\($0.ownerUserId)-\($0.completedAt.timeIntervalSince1970)" }.joined(separator: "|")
+        let bible = currentUserRecords.map { "\($0.id.uuidString)-\($0.ownerUserId)-\($0.completedAt.timeIntervalSince1970)" }.joined(separator: "|")
+        let prayer = currentUserPrayerRecords.map { "\($0.id.uuidString)-\($0.updatedAt.timeIntervalSince1970)" }.joined(separator: "|")
         let qt = qtStore.records.map { "\($0.id)-\($0.completedAt?.timeIntervalSince1970 ?? 0)-\($0.updatedAt.timeIntervalSince1970)" }.joined(separator: "|")
         let liked = likedVerseStore.getLikedVerseRecords().map { "\($0.verseId)-\($0.createdAt.timeIntervalSince1970)" }.joined(separator: "|")
         let activityLog = gardenActivityStore.activities.map { "\($0.id)-\($0.type.rawValue)-\($0.createdAt.timeIntervalSince1970)" }.joined(separator: "|")
