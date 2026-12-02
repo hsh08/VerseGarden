@@ -1,4 +1,5 @@
 import type { Firestore } from "firebase-admin/firestore";
+import { requireActiveAccount } from "../accountDeletion/guard.js";
 import { HttpsError } from "firebase-functions/v2/https";
 import type { CallableAuth, CommunityDoc, CommunityInviteDoc, MembershipDoc } from "./types.js";
 
@@ -56,6 +57,7 @@ export async function requireInviteManagementPermission(
   communityId: string
 ): Promise<{ auth: NonNullable<CallableAuth>; community: CommunityDoc }> {
   const auth = requireAuth(authInput);
+  await requireActiveAccount(db, auth.uid);
   const community = await getCommunity(db, communityId);
 
   if (isPlatformAdmin(auth)) {
@@ -78,6 +80,7 @@ export async function requireInvitePermissionForExistingInvite(
   invite: CommunityInviteDoc
 ): Promise<NonNullable<CallableAuth>> {
   const auth = requireAuth(authInput);
+  await requireActiveAccount(db, auth.uid);
   const community = await getCommunity(db, invite.communityId);
 
   if (isPlatformAdmin(auth)) {

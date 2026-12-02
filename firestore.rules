@@ -1,16 +1,26 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isActiveAccount() {
+      return request.auth != null
+        && !exists(/databases/$(database)/documents/accountDeletionFences/$(request.auth.uid));
+    }
+
+    function isAvailableUid(uid) {
+      return uid is string
+        && (uid == "" || !exists(/databases/$(database)/documents/accountDeletionFences/$(uid)));
+    }
+
     function isOwner(userId) {
-      return request.auth != null && request.auth.uid == userId;
+      return isActiveAccount() && request.auth.uid == userId;
     }
 
     function isSignedIn() {
-      return request.auth != null;
+      return isActiveAccount();
     }
 
     function isAdmin() {
-      return request.auth != null && request.auth.token.admin == true;
+      return isActiveAccount() && request.auth.token.admin == true;
     }
 
     function isPlatformAdmin() {
@@ -325,6 +335,15 @@ service cloud.firestore {
         && request.resource.data.createdAt == resource.data.createdAt;
     }
 
+    match /accountDeletionFences/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+
+    match /accountDeletionJobs/{jobId} {
+      allow read, write: if false;
+    }
+
     match /dailyQuietTimes/{dateKey} {
       allow get: if isPlatformAdmin()
         || (isSignedIn() && resource.data.status == "published");
@@ -332,6 +351,8 @@ service cloud.firestore {
       allow list: if isPlatformAdmin();
 
       allow create, update: if isPlatformAdmin()
+        && isAvailableUid(request.resource.data.createdBy)
+        && isAvailableUid(request.resource.data.updatedBy)
         && hasValidDailyQuietTimeShape(request.resource.data, dateKey);
 
       allow delete: if isPlatformAdmin()
@@ -345,10 +366,15 @@ service cloud.firestore {
       allow list: if isPlatformAdmin();
 
       allow create: if isPlatformAdmin()
+        && isAvailableUid(request.resource.data.createdBy)
+        && isAvailableUid(request.resource.data.updatedBy)
+        && (!request.resource.data.keys().hasAny(["primaryLeaderUid"]) || isAvailableUid(request.resource.data.primaryLeaderUid))
         && hasValidCommunityShape(request.resource.data);
 
       allow update: if isPlatformAdmin()
         && hasValidCommunityShape(request.resource.data)
+        && isAvailableUid(request.resource.data.updatedBy)
+        && (!request.resource.data.keys().hasAny(["primaryLeaderUid"]) || isAvailableUid(request.resource.data.primaryLeaderUid))
         && preservesCommunityImmutableFields();
 
       allow delete: if false;
@@ -365,11 +391,13 @@ service cloud.firestore {
 
         allow create: if isPlatformAdmin()
           && communityExists(communityId)
+          && isAvailableUid(memberUid)
           && hasValidMembershipShape(request.resource.data, memberUid);
 
         allow update: if isPlatformAdmin()
           && communityExists(communityId)
           && hasValidMembershipShape(request.resource.data, memberUid)
+          && isAvailableUid(memberUid)
           && preservesMembershipImmutableFields();
 
         allow delete: if false;

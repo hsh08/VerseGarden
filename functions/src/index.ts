@@ -17,3 +17,10 @@ export {
 } from "./community/roles.js";
 
 export { submitCommunityQT } from "./community/submissions.js";
+
+export {
+  requestAccountDeletion,
+  getAccountDeletionStatus,
+  processAccountDeletion,
+  retryAccountDeletions
+} from "./accountDeletion/functions.js";

@@ -1,3 +1,4 @@
+import { requireActiveAccounts } from "../accountDeletion/guard.js";
 import { createHash } from "node:crypto";
 import { FieldValue, getFirestore, Timestamp, type Firestore } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
@@ -204,6 +205,7 @@ export async function submitCommunityQTCore(
   const submissionRef = communityRef.collection("qtSubmissions").doc(submissionId);
 
   return db.runTransaction(async (transaction) => {
+    await requireActiveAccounts(db, transaction, [auth.uid]);
     const [communitySnapshot, membershipSnapshot, contentSnapshot, submissionSnapshot] =
       await transaction.getAll(communityRef, membershipRef, contentRef, submissionRef);
 

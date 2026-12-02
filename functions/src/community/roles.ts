@@ -1,3 +1,4 @@
+import { requireActiveAccount, requireActiveAccounts } from "../accountDeletion/guard.js";
 import { getFirestore, Timestamp, type Firestore } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import {
@@ -80,6 +81,7 @@ export async function setCommunityMemberRoleCore(
   input: SetCommunityMemberRoleInput
 ): Promise<{ communityId: string; targetUid: string; role: CommunityRole }> {
   const auth = requireAuth(authInput);
+  await requireActiveAccount(db, auth.uid);
   const communityId = requireString(input.communityId, "communityId");
   const targetUid = requireString(input.targetUid, "targetUid");
   const role = requireRole(input.role);
@@ -94,6 +96,7 @@ export async function setCommunityMemberRoleCore(
   const callerMemberRef = communityRef.collection("members").doc(auth.uid);
 
   await db.runTransaction(async (transaction) => {
+    await requireActiveAccounts(db, transaction, [auth.uid, targetUid]);
     const [communitySnapshot, memberSnapshot, callerMemberSnapshot] = await Promise.all([
       transaction.get(communityRef),
       transaction.get(memberRef),
@@ -161,6 +164,7 @@ export async function getMyAdminCommunitiesCore(
   authInput: CallableAuth
 ): Promise<{ communities: AdminCommunityScope[] }> {
   const auth = requireAuth(authInput);
+  await requireActiveAccount(db, auth.uid);
   const memberships = await db.collectionGroup("members").where("uid", "==", auth.uid).get();
   const eligible = memberships.docs.filter((snapshot) => {
     const membership = snapshot.data() as MembershipDoc;
@@ -206,6 +210,7 @@ export async function getMyCommunitiesCore(
   authInput: CallableAuth
 ): Promise<{ communities: CommunityMembershipScope[] }> {
   const auth = requireAuth(authInput);
+  await requireActiveAccount(db, auth.uid);
   const memberships = await db.collectionGroup("members").where("uid", "==", auth.uid).get();
   const activeMemberships = memberships.docs.filter((snapshot) => {
     const membership = snapshot.data() as MembershipDoc;
@@ -266,6 +271,7 @@ export async function listManagedCommunityInvitesCore(
   input: CommunityIdInput
 ): Promise<{ invites: SafeCommunityInvite[] }> {
   const auth = requireAuth(authInput);
+  await requireActiveAccount(db, auth.uid);
   const communityId = requireString(input.communityId, "communityId");
   await getCommunity(db, communityId);
 

@@ -1,3 +1,4 @@
+import { requireActiveAccounts } from "../accountDeletion/guard.js";
 import { FieldValue, Timestamp, type Firestore } from "firebase-admin/firestore";
 import { getFirestore } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
@@ -197,7 +198,10 @@ export async function createCommunityInviteCore(
     };
 
     try {
-      await db.collection("communityInvites").doc(inviteId).create(payload);
+      await db.runTransaction(async transaction => {
+        await requireActiveAccounts(db, transaction, [auth.uid]);
+        transaction.create(db.collection("communityInvites").doc(inviteId), payload);
+      });
       return {
         inviteId,
         code: formatInviteCode(normalizedCode),
@@ -231,11 +235,11 @@ export async function revokeCommunityInviteCore(
   }
 
   const invite = inviteSnapshot.data() as CommunityInviteDoc;
-  await requireInvitePermissionForExistingInvite(db, authInput, invite);
+  const auth = await requireInvitePermissionForExistingInvite(db, authInput, invite);
 
-  await inviteRef.update({
-    status: "revoked",
-    updatedAt: Timestamp.now()
+  await db.runTransaction(async transaction => {
+    await requireActiveAccounts(db, transaction, [auth.uid]);
+    transaction.update(inviteRef, { status: "revoked", updatedAt: Timestamp.now() });
   });
 
   return { inviteId, status: "revoked" };
@@ -278,6 +282,7 @@ export async function regenerateCommunityInviteCore(
 
     try {
       await db.runTransaction(async (transaction) => {
+        await requireActiveAccounts(db, transaction, [auth.uid]);
         const currentInviteSnapshot = await transaction.get(inviteRef);
         if (!currentInviteSnapshot.exists) {
           throw new HttpsError("not-found", "Invite not found.");
@@ -321,6 +326,7 @@ export async function redeemCommunityInviteCore(
   const displayName = await resolveMembershipDisplayName(db, auth);
 
   return db.runTransaction(async (transaction) => {
+    await requireActiveAccounts(db, transaction, [auth.uid]);
     const inviteRef = db.collection("communityInvites").doc(inviteId);
     const inviteSnapshot = await transaction.get(inviteRef);
     if (!inviteSnapshot.exists) {
