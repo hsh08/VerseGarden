@@ -57,7 +57,7 @@ final class WritingPlanSyncCoordinator: ObservableObject {
         } catch {}
     }
 
-    func updatePlanIfNeeded(localPlanID: UUID, userID: String?, modelContext: ModelContext) async -> Bool {
+    func updatePlanIfNeeded(localPlanID: UUID, userID: String?, modelContext: ModelContext, metadataOnly: Bool = false) async -> Bool {
         guard let userID = validatedCurrentUserID(for: userID) else { return false }
 
         do {
@@ -70,7 +70,7 @@ final class WritingPlanSyncCoordinator: ObservableObject {
                 try await uploadPendingAssignments(for: userID, planID: localPlanID, modelContext: modelContext)
                 return true
             }
-            try await service.updatePlan(plan, for: userID)
+            try await service.updatePlan(plan, for: userID, metadataOnly: metadataOnly)
             plan.lastSyncedAt = Date()
             try modelContext.save()
             return true
@@ -88,14 +88,11 @@ final class WritingPlanSyncCoordinator: ObservableObject {
             }
             guard plan.ownerUserId == userID else { return false }
 
-            if plan.remoteDocumentId == nil {
+            guard !inFlightPlanUploads.contains(plan.id) else { return false }
+            let needsUpload = plan.remoteDocumentId == nil
+            if needsUpload {
                 try await upload(plan: plan, userID: userID, modelContext: modelContext)
-            } else {
-                try await service.updatePlan(plan, for: userID)
-                plan.lastSyncedAt = Date()
-                try modelContext.save()
             }
-
             guard let planRemoteId = plan.remoteDocumentId, !planRemoteId.isEmpty else { return false }
 
             let remoteAssignments = try await service.fetchAssignments(
@@ -103,6 +100,15 @@ final class WritingPlanSyncCoordinator: ObservableObject {
                 planRemoteId: planRemoteId,
                 planLocalId: plan.id
             )
+            // Another device may have started a day since the form was opened.
+            guard !ScriptureWritingPlanService.hasWritingHistory(for: plan, assignments: remoteAssignments, userID: userID) else {
+                return false
+            }
+            if !needsUpload {
+                try await service.updatePlan(plan, for: userID)
+                plan.lastSyncedAt = Date()
+                try modelContext.save()
+            }
             try await syncLocalAssignments(
                 for: plan,
                 remoteAssignments: remoteAssignments,

@@ -128,6 +128,9 @@ struct WritingPlanHubView: View {
                                 Text(ScriptureWritingPlanService.planRangeText(for: plan))
                                     .font(AppTypography.description)
                                     .foregroundStyle(AppColors.textSecondary)
+                                Text(plan.startDate.formatted(date: .numeric, time: .omitted) + " – " + plan.endDate.formatted(date: .numeric, time: .omitted))
+                                    .font(AppTypography.caption)
+                                    .foregroundStyle(AppColors.textSecondary)
                                 if plan.status == .paused {
                                     Text("일시정지")
                                         .font(AppTypography.caption)

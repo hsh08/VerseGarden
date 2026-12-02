@@ -62,7 +62,7 @@ enum ScriptureWritingPlanBuilder {
             endChapter: endChapter,
             service: service
         )
-        guard totalDays <= verses.count else {
+        guard totalDays > 0, totalDays <= verses.count else {
             throw ScriptureWritingPlanBuilderError.durationExceedsVerseCount
         }
 

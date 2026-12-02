@@ -19,6 +19,7 @@ struct CreateWritingPlanView: View {
     @State private var startDate = Calendar.current.startOfDay(for: Date())
     @State private var totalDays = 7
     @State private var selectedFolderColor: WritingPlanFolderColor = .sage
+    @State private var customTitle: String?
     @State private var preview: ScriptureWritingPlanPreview?
     @State private var alertMessage: String?
 
@@ -26,6 +27,11 @@ struct CreateWritingPlanView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: GardenTheme.sectionSpacing) {
                 introCard
+                GardenCard {
+                    AppInputField(title: "플랜 이름", placeholder: "플랜 이름 (최대 50자)", text: Binding(
+                        get: { planTitle }, set: { customTitle = String($0.prefix(50)) }
+                    ))
+                }
                 rangeCard
                 scheduleCard
                 folderColorCard
@@ -42,7 +48,7 @@ struct CreateWritingPlanView: View {
 
             ToolbarItem(placement: .topBarTrailing) {
                 Button("저장") { savePlan() }
-                    .disabled(preview == nil || authViewModel.currentUser == nil)
+                    .disabled(planTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || preview == nil || authViewModel.currentUser == nil)
             }
         }
         .alert("안내", isPresented: alertBinding) {
@@ -137,24 +143,13 @@ struct CreateWritingPlanView: View {
         }
     }
 
+    private var planTitle: String {
+        customTitle ?? ScriptureWritingPlanBuilder.planTitle(book: selectedBook, startChapter: startChapter, endChapter: endChapter)
+    }
+
     private var scheduleCard: some View {
         GardenCard {
-            VStack(alignment: .leading, spacing: 14) {
-                GardenSectionHeader("일정", subtitle: "시작일과 전체 일수를 정하면 종료일은 자동으로 계산됩니다.")
-
-                DatePicker("시작일", selection: $startDate, displayedComponents: .date)
-                    .datePickerStyle(.compact)
-
-                Stepper(value: $totalDays, in: 1...max(1, totalVerseCount)) {
-                    HStack {
-                        Text("총 기간")
-                        Spacer()
-                        Text("\(totalDays)일")
-                            .fontWeight(.semibold)
-                            .foregroundStyle(GardenTheme.primary)
-                    }
-                }
-            }
+            WritingPlanPeriodPicker(startDate: $startDate, totalDays: $totalDays, maximumDays: totalVerseCount)
         }
     }
 
@@ -223,7 +218,7 @@ struct CreateWritingPlanView: View {
         if let preview {
             GardenCard {
                 VStack(alignment: .leading, spacing: 14) {
-                    GardenSectionHeader("미리 보기", subtitle: preview.title)
+                    GardenSectionHeader("미리 보기", subtitle: planTitle)
 
                     HStack(spacing: 12) {
                         GardenStatCard(title: "총 구절", value: "\(preview.totalVerses)절", subtitle: nil)
@@ -340,7 +335,8 @@ struct CreateWritingPlanView: View {
                 userID: userID,
                 existingPlans: plans,
                 modelContext: modelContext,
-                folderColorRaw: selectedFolderColor.rawValue
+                folderColorRaw: selectedFolderColor.rawValue,
+                title: planTitle
             )
             Task {
                 await writingPlanSyncCoordinator.uploadPlanIfNeeded(

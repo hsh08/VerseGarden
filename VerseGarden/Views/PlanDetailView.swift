@@ -42,18 +42,16 @@ struct PlanDetailView: View {
         .background(GardenTheme.background)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if !plan.status.isTerminal {
-                    Button {
-                        showingEdit = true
-                    } label: {
-                        Image(systemName: "square.and.pencil")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(GardenTheme.primary)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("플랜 수정")
+                Button {
+                    showingEdit = true
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(GardenTheme.primary)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                .accessibilityLabel("플랜 수정")
 
                 Menu {
                     if plan.status == .active {

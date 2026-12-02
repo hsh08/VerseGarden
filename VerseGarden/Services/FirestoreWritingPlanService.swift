@@ -50,7 +50,7 @@ struct FirestoreWritingPlanService {
         return reference.documentID
     }
 
-    func updatePlan(_ plan: ScriptureWritingPlan, for userID: String) async throws {
+    func updatePlan(_ plan: ScriptureWritingPlan, for userID: String, metadataOnly: Bool = false) async throws {
         try validateUser(userID)
         guard let remoteDocumentId = plan.remoteDocumentId, !remoteDocumentId.isEmpty else {
             throw FirestoreSyncError.notAuthenticated
@@ -61,6 +61,12 @@ struct FirestoreWritingPlanService {
             .collection("writingPlans")
             .document(remoteDocumentId)
 
+        if metadataOnly {
+            var fields: [String: Any] = ["title": plan.title, "updatedAt": Timestamp(date: plan.updatedAt), "lastSyncedAt": FieldValue.serverTimestamp()]
+            if let color = plan.folderColorRaw { fields["folderColorRaw"] = color }
+            try await reference.updateData(fields)
+            return
+        }
         var data = planData(from: plan, userID: userID)
         data["remoteId"] = remoteDocumentId
         data["lastSyncedAt"] = FieldValue.serverTimestamp()

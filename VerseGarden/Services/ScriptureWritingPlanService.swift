@@ -184,13 +184,15 @@ enum ScriptureWritingPlanService {
         userID: String,
         existingPlans: [ScriptureWritingPlan],
         modelContext: ModelContext,
-        folderColorRaw: String? = nil
+        folderColorRaw: String? = nil,
+        title: String? = nil
     ) throws -> UUID {
         let (plan, assignments) = ScriptureWritingPlanBuilder.createPlan(
             ownerUserId: userID,
             preview: preview,
             folderColorRaw: folderColorRaw
         )
+        plan.title = try validatedTitle(title ?? preview.title)
         modelContext.insert(plan)
         assignments.forEach { modelContext.insert($0) }
         try modelContext.save()
@@ -306,7 +308,7 @@ enum ScriptureWritingPlanService {
         title: String,
         modelContext: ModelContext
     ) throws {
-        plan.title = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? plan.title : title.trimmingCharacters(in: .whitespacesAndNewlines)
+        plan.title = try validatedTitle(title)
         plan.updatedAt = Date()
         try modelContext.save()
     }
@@ -318,8 +320,8 @@ enum ScriptureWritingPlanService {
         assignments: [PlanDayAssignment],
         userID: String?
     ) -> Bool {
-        self.assignments(for: plan, from: assignments, userID: userID)
-            .contains { $0.state == .completed || !$0.completionRecordIds.isEmpty }
+        plan.completedDays > 0 || self.assignments(for: plan, from: assignments, userID: userID)
+            .contains { $0.state == .completed || $0.completedAt != nil || !$0.completionRecordIds.isEmpty }
     }
 
     static func canModifyRangeOrStartDate(
@@ -390,50 +392,36 @@ enum ScriptureWritingPlanService {
         calendar: Calendar = .current
     ) throws {
         guard let userID, plan.ownerUserId == userID else { throw ScriptureWritingPlanLocalError.unsafeRegeneration }
+        let title = try validatedTitle(newTitle)
+        let scheduleChanged = plan.book != newBook || plan.startChapter != newStartChapter || plan.endChapter != newEndChapter
+            || !calendar.isDate(plan.startDate, inSameDayAs: newStartDate) || plan.totalDays != newTotalDays
+        guard scheduleChanged else {
+            plan.title = title
+            plan.folderColorRaw = newFolderColorRaw
+            plan.updatedAt = Date()
+            try modelContext.save()
+            return
+        }
+
         let assignments = try fetchAssignments(for: plan, userID: userID, modelContext: modelContext)
-        let hasWritingHistory = hasWritingHistory(for: plan, assignments: assignments, userID: userID)
-        let isRangeChanged = plan.book != newBook || plan.startChapter != newStartChapter || plan.endChapter != newEndChapter
-        let isStartDateChanged = !calendar.isDate(plan.startDate, inSameDayAs: newStartDate)
-        let isDurationChanged = plan.totalDays != newTotalDays
-        let minimumDuration = minimumAllowedDuration(
-            for: plan,
-            assignments: assignments,
-            userID: userID,
-            calendar: calendar
-        )
-
-        plan.title = newTitle
-        plan.folderColorRaw = newFolderColorRaw
-
-        if !isRangeChanged && !isStartDateChanged && !isDurationChanged {
-            plan.updatedAt = Date()
-            try modelContext.save()
-            return
+        guard !plan.status.isTerminal, !hasWritingHistory(for: plan, assignments: assignments, userID: userID) else {
+            throw ScriptureWritingPlanLocalError.unsafeRegeneration
         }
-
-        if newTotalDays < minimumDuration {
-            throw ScriptureWritingPlanLocalError.durationReductionBlocked
-        }
-
-        if hasWritingHistory {
-            if isRangeChanged || isStartDateChanged || isDurationChanged {
-                throw ScriptureWritingPlanLocalError.unsafeRegeneration
-            }
-            plan.updatedAt = Date()
-            try modelContext.save()
-            return
-        }
+        let planID = plan.id.uuidString
+        let linkedRecords = FetchDescriptor<WritingRecord>(predicate: #Predicate { $0.planId == planID && $0.ownerUserId == userID })
+        guard try modelContext.fetchCount(linkedRecords) == 0 else { throw ScriptureWritingPlanLocalError.unsafeRegeneration }
 
         let preview = try ScriptureWritingPlanBuilder.buildPreview(
             book: newBook,
             startChapter: newStartChapter,
             endChapter: newEndChapter,
             startDate: calendar.startOfDay(for: newStartDate),
-            totalDays: newTotalDays
+            totalDays: newTotalDays,
+            calendar: calendar
         )
 
-        assignments.forEach { modelContext.delete($0) }
-        plan.title = newTitle
+        plan.title = title
+        plan.folderColorRaw = newFolderColorRaw
         plan.book = preview.book
         plan.startChapter = preview.startChapter
         plan.endChapter = preview.endChapter
@@ -441,10 +429,24 @@ enum ScriptureWritingPlanService {
         plan.endDate = preview.endDate
         plan.totalDays = preview.totalDays
         plan.totalVerses = preview.totalVerses
-        plan.completedDays = 0
         plan.updatedAt = Date()
 
-        preview.verseSlices.forEach { slice in
+        for obsolete in assignments.dropFirst(preview.totalDays) { modelContext.delete(obsolete) }
+        for (index, slice) in preview.verseSlices.enumerated() {
+            if index < assignments.count {
+                let day = assignments[index]
+                day.dayIndex = slice.dayIndex
+                day.date = slice.date
+                day.book = preview.book
+                day.startChapter = slice.startChapter
+                day.startVerse = slice.startVerse
+                day.endChapter = slice.endChapter
+                day.endVerse = slice.endVerse
+                day.verseCount = slice.verseCount
+                day.state = .pending
+                day.updatedAt = plan.updatedAt
+                continue
+            }
             modelContext.insert(
                 PlanDayAssignment(
                     planLocalId: plan.id,
@@ -532,6 +534,12 @@ enum ScriptureWritingPlanService {
         plan.endDate = calendar.date(byAdding: .day, value: max(newTotalDays - 1, 0), to: calendar.startOfDay(for: plan.startDate)) ?? plan.endDate
     }
 
+    private static func validatedTitle(_ input: String) throws -> String {
+        let title = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...50).contains(title.count) else { throw ScriptureWritingPlanLocalError.invalidTitle }
+        return title
+    }
+
     private static func fetchAssignments(
         for plan: ScriptureWritingPlan,
         userID: String?,
@@ -545,6 +553,7 @@ enum ScriptureWritingPlanService {
 }
 
 enum ScriptureWritingPlanLocalError: LocalizedError {
+    case invalidTitle
     case blockingPlanExists
     case unsafeRegeneration
     case durationReductionBlocked
@@ -552,6 +561,8 @@ enum ScriptureWritingPlanLocalError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
+        case .invalidTitle:
+            return "플랜 이름은 공백을 제외하고 1~50자로 입력해주세요."
         case .blockingPlanExists:
             return "진행 중인 필사 플랜이 있습니다."
         case .unsafeRegeneration:

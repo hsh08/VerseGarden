@@ -23,6 +23,7 @@ struct EditWritingPlanView: View {
     @State private var title = ""
     @State private var selectedFolderColor: WritingPlanFolderColor = .sage
     @State private var alertMessage: String?
+    @State private var pendingScheduleSync = false
     @State private var isSaving = false
     @State private var isApplyingInitialValues = false
     @State private var didInitializeForm = false
@@ -96,17 +97,12 @@ struct EditWritingPlanView: View {
         return nil
     }
 
-    private var durationHelperText: String? {
-        guard minimumDuration > 1 else { return nil }
-        return "이미 진행된 분량보다 짧게 줄일 수 없습니다."
-    }
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: GardenTheme.sectionSpacing) {
                 introCard
                 titleCard
-                folderColorCard
+                folderColorCard.disabled(plan.status.isTerminal)
                 rangeCard
                 scheduleCard
             }
@@ -122,7 +118,7 @@ struct EditWritingPlanView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button(isSaving ? "저장 중" : "저장") { saveChanges() }
                     .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .disabled(isSaving)
+                    .disabled(isSaving || title.trimmingCharacters(in: .whitespacesAndNewlines).count > 50 || userID != plan.ownerUserId)
             }
         }
         .alert("안내", isPresented: alertBinding) {
@@ -188,8 +184,8 @@ struct EditWritingPlanView: View {
     private var titleCard: some View {
         GardenCard {
             VStack(alignment: .leading, spacing: 12) {
-                GardenSectionHeader("플랜 제목")
-                AppInputField(title: "제목", placeholder: "플랜 제목", text: $title)
+                GardenSectionHeader("플랜 이름", subtitle: "최대 50자")
+                AppInputField(title: "제목", placeholder: "플랜 제목", text: Binding(get: { title }, set: { title = String($0.prefix(50)) }))
             }
         }
     }
@@ -268,32 +264,15 @@ struct EditWritingPlanView: View {
     private var scheduleCard: some View {
         GardenCard {
             VStack(alignment: .leading, spacing: 14) {
-                GardenSectionHeader("일정", subtitle: canModifyDuration ? "기록 전에는 시작일과 전체 기간을 다시 정할 수 있습니다." : "필사 기록을 보호하기 위해 일정은 수정할 수 없습니다.")
-
-                DatePicker("시작일", selection: $startDate, displayedComponents: .date)
-                    .datePickerStyle(.compact)
-                    .disabled(!canModifyRangeOrStartDate)
-
-                Stepper(value: $totalDays, in: minimumDuration...maximumDuration) {
-                    HStack {
-                        Text("총 기간")
-                        Spacer()
-                        Text("\(totalDays)일")
-                            .fontWeight(.semibold)
-                            .foregroundStyle(GardenTheme.primary)
-                    }
-                }
-                .disabled(!canModifyDuration)
-
-                if hasWritingHistory {
-                    Text("기록이 있는 플랜은 제목과 폴더 색상만 수정할 수 있습니다.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                if let durationHelperText {
-                    Text(durationHelperText)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                WritingPlanPeriodPicker(startDate: $startDate, totalDays: $totalDays, maximumDays: maximumDuration, isLocked: !canModifyDuration)
+                if let lockMessage {
+                    Text(lockMessage).font(.footnote).foregroundStyle(.secondary)
+                } else if let preview = try? ScriptureWritingPlanBuilder.buildPreview(
+                    book: selectedBook, startChapter: startChapter, endChapter: endChapter,
+                    startDate: startDate, totalDays: totalDays
+                ), let low = preview.dailyCounts.min(), let high = preview.dailyCounts.max() {
+                    Text(low == high ? "하루 \(low)절" : "하루 \(low)~\(high)절")
+                        .font(.subheadline)
                 }
             }
         }
@@ -318,7 +297,6 @@ struct EditWritingPlanView: View {
         totalDays = plan.totalDays
         title = plan.title
         selectedFolderColor = plan.folderColorRaw.flatMap(WritingPlanFolderColor.init(rawValue:)) ?? .sage
-        clampDuration()
         didInitializeForm = true
         DispatchQueue.main.async {
             isApplyingInitialValues = false
@@ -354,6 +332,9 @@ struct EditWritingPlanView: View {
         }
 
         do {
+            let scheduleChanged = !calendar.isDate(plan.startDate, inSameDayAs: startDate)
+                || totalDays != plan.totalDays || selectedBook != plan.book
+                || startChapter != plan.startChapter || endChapter != plan.endChapter
             try ScriptureWritingPlanService.applyEdits(
                 to: plan,
                 userID: userID,
@@ -363,7 +344,7 @@ struct EditWritingPlanView: View {
                 newStartChapter: startChapter,
                 newEndChapter: endChapter,
                 newTotalDays: totalDays,
-                newFolderColorRaw: selectedFolderColor.rawValue,
+                newFolderColorRaw: selectedFolderColor == (plan.folderColorRaw.flatMap(WritingPlanFolderColor.init(rawValue:)) ?? .sage) ? plan.folderColorRaw : selectedFolderColor.rawValue,
                 modelContext: modelContext,
                 calendar: calendar
             )
@@ -371,13 +352,15 @@ struct EditWritingPlanView: View {
                 dismiss()
                 return
             }
+            pendingScheduleSync = pendingScheduleSync || scheduleChanged
             isSaving = true
             Task {
-                let didSync = await writingPlanSyncCoordinator.syncPlanAndAssignments(
-                    localPlanID: plan.id,
-                    userID: userID,
-                    modelContext: modelContext
-                )
+                let didSync: Bool
+                if pendingScheduleSync {
+                    didSync = await writingPlanSyncCoordinator.syncPlanAndAssignments(localPlanID: plan.id, userID: userID, modelContext: modelContext)
+                } else {
+                    didSync = await writingPlanSyncCoordinator.updatePlanIfNeeded(localPlanID: plan.id, userID: userID, modelContext: modelContext, metadataOnly: true)
+                }
                 isSaving = false
                 if didSync {
                     dismiss()
