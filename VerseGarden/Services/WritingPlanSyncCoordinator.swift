@@ -9,6 +9,7 @@ final class WritingPlanSyncCoordinator: ObservableObject {
     private let service = FirestoreWritingPlanService()
     private var activeUserId: String?
     private var syncingUserId: String?
+    private var syncRequestID: UUID?
     private var inFlightPlanUploads = Set<UUID>()
     private var inFlightAssignmentUploads = Set<UUID>()
 
@@ -21,16 +22,22 @@ final class WritingPlanSyncCoordinator: ObservableObject {
         guard syncingUserId != userID else { return }
 
         activeUserId = userID
+        let requestID = UUID()
+        syncRequestID = requestID
         syncingUserId = userID
         isSyncing = true
         defer {
-            syncingUserId = nil
-            isSyncing = false
+            if syncRequestID == requestID {
+                syncRequestID = nil
+                syncingUserId = nil
+                isSyncing = false
+            }
         }
 
         do {
             let remotePlans = try await service.fetchPlans(for: userID)
-            try await reconcile(remotePlans: remotePlans, userID: userID, modelContext: modelContext)
+            guard syncRequestID == requestID, validatedCurrentUserID(for: userID) != nil else { return }
+            try await reconcile(remotePlans: remotePlans, userID: userID, modelContext: modelContext, requestID: requestID)
             try await uploadPendingPlans(for: userID, modelContext: modelContext)
             try await uploadPendingAssignments(for: userID, modelContext: modelContext)
         } catch {}
@@ -117,7 +124,7 @@ final class WritingPlanSyncCoordinator: ObservableObject {
                 return
             }
             guard assignment.ownerUserId == userID else { return }
-            guard let plan = try fetchAllPlans(modelContext: modelContext).first(where: { $0.id == assignment.planLocalId }) else {
+            guard let plan = try fetchAllPlans(modelContext: modelContext).first(where: { $0.id == assignment.planLocalId && $0.ownerUserId == userID }) else {
                 return
             }
 
@@ -160,7 +167,7 @@ final class WritingPlanSyncCoordinator: ObservableObject {
                 try await service.deletePlan(remoteDocumentId: remoteDocumentId, for: userID)
             }
 
-            let assignments = try fetchAllAssignments(modelContext: modelContext).filter { $0.planLocalId == plan.id }
+            let assignments = try fetchAllAssignments(modelContext: modelContext).filter { $0.ownerUserId == userID && $0.planLocalId == plan.id }
             assignments.forEach { modelContext.delete($0) }
             modelContext.delete(plan)
             try modelContext.save()
@@ -172,6 +179,7 @@ final class WritingPlanSyncCoordinator: ObservableObject {
 
     func stopSync() {
         activeUserId = nil
+        syncRequestID = nil
         syncingUserId = nil
         isSyncing = false
         inFlightPlanUploads.removeAll()
@@ -191,11 +199,13 @@ final class WritingPlanSyncCoordinator: ObservableObject {
     private func reconcile(
         remotePlans: [ScriptureWritingPlan],
         userID: String,
-        modelContext: ModelContext
+        modelContext: ModelContext,
+        requestID: UUID
     ) async throws {
-        let localPlans = try fetchAllPlans(modelContext: modelContext).filter {
-            $0.ownerUserId == userID || $0.ownerUserId.isEmpty
-        }
+        guard validatedCurrentUserID(for: userID) != nil else { return }
+        let allPlans = try fetchAllPlans(modelContext: modelContext)
+        let foreignIDs = Set(allPlans.filter { $0.ownerUserId != userID }.map(\.id))
+        let localPlans = allPlans.filter { $0.ownerUserId == userID }
         var localByRemote: [String: ScriptureWritingPlan] = [:]
         var localById: [UUID: ScriptureWritingPlan] = [:]
 
@@ -210,6 +220,7 @@ final class WritingPlanSyncCoordinator: ObservableObject {
         var resolvedPlans: [(remote: ScriptureWritingPlan, local: ScriptureWritingPlan)] = []
 
         for remotePlan in remotePlans {
+            guard !foreignIDs.contains(remotePlan.id) else { continue }
             guard let remoteDocumentId = remotePlan.remoteDocumentId, !remoteDocumentId.isEmpty else { continue }
 
             if let existing = localByRemote[remoteDocumentId] {
@@ -260,7 +271,7 @@ final class WritingPlanSyncCoordinator: ObservableObject {
             return !remoteDocumentIds.contains(remoteDocumentId)
         }
         for orphanedPlan in orphanedPlans {
-            let orphanedAssignments = try fetchAllAssignments(modelContext: modelContext).filter { $0.planLocalId == orphanedPlan.id }
+            let orphanedAssignments = try fetchAllAssignments(modelContext: modelContext).filter { $0.ownerUserId == userID && $0.planLocalId == orphanedPlan.id }
             orphanedAssignments.forEach { modelContext.delete($0) }
             modelContext.delete(orphanedPlan)
             didChange = true
@@ -271,12 +282,14 @@ final class WritingPlanSyncCoordinator: ObservableObject {
         }
 
         for pair in resolvedPlans {
+            guard syncRequestID == requestID, validatedCurrentUserID(for: userID) != nil else { return }
             guard let planRemoteId = pair.remote.remoteDocumentId else { continue }
             let remoteAssignments = try await service.fetchAssignments(
                 for: userID,
                 planRemoteId: planRemoteId,
                 planLocalId: pair.local.id
             )
+            guard syncRequestID == requestID, validatedCurrentUserID(for: userID) != nil else { return }
             try reconcileAssignments(
                 remoteAssignments: remoteAssignments,
                 plan: pair.local,
@@ -292,9 +305,10 @@ final class WritingPlanSyncCoordinator: ObservableObject {
         userID: String,
         modelContext: ModelContext
     ) throws {
-        let localAssignments = try fetchAllAssignments(modelContext: modelContext).filter {
-            ($0.ownerUserId == userID || $0.ownerUserId.isEmpty) && $0.planLocalId == plan.id
-        }
+        guard validatedCurrentUserID(for: userID) != nil else { return }
+        let allAssignments = try fetchAllAssignments(modelContext: modelContext)
+        let foreignIDs = Set(allAssignments.filter { $0.ownerUserId != userID }.map(\.id))
+        let localAssignments = allAssignments.filter { $0.ownerUserId == userID && $0.planLocalId == plan.id }
         var localByRemote: [String: PlanDayAssignment] = [:]
         var localById: [UUID: PlanDayAssignment] = [:]
         var localByDayIndex: [Int: PlanDayAssignment] = [:]
@@ -309,6 +323,7 @@ final class WritingPlanSyncCoordinator: ObservableObject {
 
         var didChange = false
         for remoteAssignment in remoteAssignments {
+            guard !foreignIDs.contains(remoteAssignment.id) else { continue }
             guard let remoteDocumentId = remoteAssignment.remoteDocumentId, !remoteDocumentId.isEmpty else { continue }
 
             if let existing = localByRemote[remoteDocumentId] {
@@ -370,10 +385,7 @@ final class WritingPlanSyncCoordinator: ObservableObject {
 
     private func merge(remote: ScriptureWritingPlan, into local: ScriptureWritingPlan, userID: String) -> Bool {
         var didChange = false
-        if local.ownerUserId != userID {
-            local.ownerUserId = userID
-            didChange = true
-        }
+        guard local.ownerUserId == userID else { return false }
 
         if remote.updatedAt >= local.updatedAt {
             if local.title != remote.title { local.title = remote.title; didChange = true }
@@ -402,10 +414,7 @@ final class WritingPlanSyncCoordinator: ObservableObject {
 
     private func merge(remote: PlanDayAssignment, into local: PlanDayAssignment, planID: UUID, userID: String) -> Bool {
         var didChange = false
-        if local.ownerUserId != userID {
-            local.ownerUserId = userID
-            didChange = true
-        }
+        guard local.ownerUserId == userID else { return false }
         if local.planLocalId != planID {
             local.planLocalId = planID
             didChange = true
@@ -450,7 +459,7 @@ final class WritingPlanSyncCoordinator: ObservableObject {
         }
 
         for assignment in assignments {
-            guard let plan = try fetchAllPlans(modelContext: modelContext).first(where: { $0.id == assignment.planLocalId }),
+            guard let plan = try fetchAllPlans(modelContext: modelContext).first(where: { $0.id == assignment.planLocalId && $0.ownerUserId == userID }),
                   let planRemoteId = plan.remoteDocumentId,
                   !planRemoteId.isEmpty else {
                 continue

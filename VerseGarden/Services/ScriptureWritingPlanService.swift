@@ -198,6 +198,7 @@ enum ScriptureWritingPlanService {
     }
 
     static func recordSavedVerse(
+        owner: String,
         planID: UUID,
         assignmentID: UUID,
         recordID: UUID,
@@ -207,7 +208,10 @@ enum ScriptureWritingPlanService {
         let assignmentDescriptor = FetchDescriptor<PlanDayAssignment>(
             predicate: #Predicate { $0.id == assignmentID }
         )
-        guard let assignment = try modelContext.fetch(assignmentDescriptor).first else { return }
+        let planDescriptor = FetchDescriptor<ScriptureWritingPlan>(predicate: #Predicate { $0.id == planID })
+        guard !owner.isEmpty, let plan = try modelContext.fetch(planDescriptor).first, plan.ownerUserId == owner,
+              let assignment = try modelContext.fetch(assignmentDescriptor).first,
+              assignment.ownerUserId == owner, assignment.planLocalId == planID else { return }
 
         let recordIDString = recordID.uuidString
         var completionRecordIds = assignment.completionRecordIds
@@ -223,16 +227,8 @@ enum ScriptureWritingPlanService {
             assignment.updatedAt = Date()
         }
 
-        let planDescriptor = FetchDescriptor<ScriptureWritingPlan>(
-            predicate: #Predicate { $0.id == planID }
-        )
-        guard let plan = try modelContext.fetch(planDescriptor).first else {
-            try modelContext.save()
-            return
-        }
-
         let allAssignmentsDescriptor = FetchDescriptor<PlanDayAssignment>(
-            predicate: #Predicate { $0.planLocalId == planID }
+            predicate: #Predicate { $0.planLocalId == planID && $0.ownerUserId == owner }
         )
         let allAssignments = try modelContext.fetch(allAssignmentsDescriptor)
         let completedCount = allAssignments.filter { $0.state == .completed }.count
@@ -393,7 +389,7 @@ enum ScriptureWritingPlanService {
         modelContext: ModelContext,
         calendar: Calendar = .current
     ) throws {
-        let userID = userID ?? plan.ownerUserId
+        guard let userID, plan.ownerUserId == userID else { throw ScriptureWritingPlanLocalError.unsafeRegeneration }
         let assignments = try fetchAssignments(for: plan, userID: userID, modelContext: modelContext)
         let hasWritingHistory = hasWritingHistory(for: plan, assignments: assignments, userID: userID)
         let isRangeChanged = plan.book != newBook || plan.startChapter != newStartChapter || plan.endChapter != newEndChapter

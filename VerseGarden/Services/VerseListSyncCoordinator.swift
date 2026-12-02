@@ -11,6 +11,7 @@ final class VerseListSyncCoordinator: ObservableObject {
     private let bibleService = BibleDataService.shared
     private var activeUserId: String?
     private var syncingUserId: String?
+    private var syncRequestID: UUID?
     private var inFlightListUploads = Set<UUID>()
     private var inFlightItemUploads = Set<UUID>()
 
@@ -27,15 +28,21 @@ final class VerseListSyncCoordinator: ObservableObject {
         guard syncingUserId != userID else { return }
 
         activeUserId = userID
+        let requestID = UUID()
+        syncRequestID = requestID
         syncingUserId = userID
         isSyncing = true
         defer {
-            syncingUserId = nil
-            isSyncing = false
+            if syncRequestID == requestID {
+                syncRequestID = nil
+                syncingUserId = nil
+                isSyncing = false
+            }
         }
 
         do {
             let remoteLists = try await service.fetchLists(for: userID)
+            guard syncRequestID == requestID, validatedCurrentUserID(for: userID) != nil else { return }
             try reconcile(remoteLists: remoteLists, userID: userID, modelContext: modelContext)
             try await uploadPendingLists(for: userID, modelContext: modelContext)
             try await reconcileItemsForSyncedLists(for: userID, modelContext: modelContext)
@@ -110,7 +117,7 @@ final class VerseListSyncCoordinator: ObservableObject {
                 try await service.deleteList(listRemoteId: resolvedRemoteDocumentId, for: userID)
             }
 
-            let items = try fetchAllItems(modelContext: modelContext).filter { $0.listId == list.id }
+            let items = try fetchAllItems(modelContext: modelContext).filter { $0.ownerUserId == userID && $0.listId == list.id }
             for item in items {
                 modelContext.delete(item)
             }
@@ -174,6 +181,7 @@ final class VerseListSyncCoordinator: ObservableObject {
 
     func stopSync() {
         activeUserId = nil
+        syncRequestID = nil
         syncingUserId = nil
         isSyncing = false
         inFlightListUploads.removeAll()
@@ -196,9 +204,10 @@ final class VerseListSyncCoordinator: ObservableObject {
         userID: String,
         modelContext: ModelContext
     ) throws {
-        let localLists = try fetchAllLists(modelContext: modelContext).filter { list in
-            list.ownerUserId == userID || list.ownerUserId.isEmpty
-        }
+        guard validatedCurrentUserID(for: userID) != nil else { return }
+        let allLists = try fetchAllLists(modelContext: modelContext)
+        let foreignIDs = Set(allLists.filter { $0.ownerUserId != userID }.map(\.id))
+        let localLists = allLists.filter { $0.ownerUserId == userID }
 
         var localListsByRemoteDocumentId: [String: MyVerseList] = [:]
         var localListsByLocalId: [UUID: MyVerseList] = [:]
@@ -209,12 +218,13 @@ final class VerseListSyncCoordinator: ObservableObject {
                 localListsByRemoteDocumentId[remoteDocumentId] = list
             }
             localListsByLocalId[list.id] = list
-            localListsByDuplicateKey[listDuplicateKey(for: list, userID: list.ownerUserId.isEmpty ? userID : list.ownerUserId)] = list
+            localListsByDuplicateKey[listDuplicateKey(for: list, userID: userID)] = list
         }
 
         var didChange = false
 
         for remoteList in remoteLists {
+            guard !foreignIDs.contains(remoteList.id) else { continue }
             guard let remoteListDocumentId = remoteList.remoteDocumentId else { continue }
 
             if let existing = localListsByRemoteDocumentId[remoteListDocumentId] {
@@ -223,9 +233,6 @@ final class VerseListSyncCoordinator: ObservableObject {
                 if existing.remoteDocumentId == nil {
                     existing.remoteDocumentId = remoteListDocumentId
                     existing.lastSyncedAt = Date()
-                    if existing.ownerUserId.isEmpty {
-                        existing.ownerUserId = userID
-                    }
                     didChange = true
                 }
                 didChange = merge(remote: remoteList, into: existing, userID: userID) || didChange
@@ -235,9 +242,6 @@ final class VerseListSyncCoordinator: ObservableObject {
                     if existing.remoteDocumentId == nil {
                         existing.remoteDocumentId = remoteListDocumentId
                         existing.lastSyncedAt = Date()
-                        if existing.ownerUserId.isEmpty {
-                            existing.ownerUserId = userID
-                        }
                         didChange = true
                     }
                     didChange = merge(remote: remoteList, into: existing, userID: userID) || didChange
@@ -268,7 +272,7 @@ final class VerseListSyncCoordinator: ObservableObject {
         }
 
         for orphanedList in orphanedLists {
-            let orphanedItems = try fetchAllItems(modelContext: modelContext).filter { $0.listId == orphanedList.id }
+            let orphanedItems = try fetchAllItems(modelContext: modelContext).filter { $0.ownerUserId == userID && $0.listId == orphanedList.id }
             for orphanedItem in orphanedItems {
                 modelContext.delete(orphanedItem)
             }
@@ -287,9 +291,10 @@ final class VerseListSyncCoordinator: ObservableObject {
         userID: String,
         modelContext: ModelContext
     ) throws {
-        let localItems = try fetchAllItems(modelContext: modelContext).filter { item in
-            (item.ownerUserId == userID || item.ownerUserId.isEmpty) && item.listId == list.id
-        }
+        guard validatedCurrentUserID(for: userID) != nil else { return }
+        let allItems = try fetchAllItems(modelContext: modelContext)
+        let foreignIDs = Set(allItems.filter { $0.ownerUserId != userID }.map(\.id))
+        let localItems = allItems.filter { $0.ownerUserId == userID && $0.listId == list.id }
 
         var localItemsByRemoteDocumentId: [String: MyVerseListItem] = [:]
         var localItemsByDuplicateKey: [String: MyVerseListItem] = [:]
@@ -304,6 +309,7 @@ final class VerseListSyncCoordinator: ObservableObject {
         var didChange = false
 
         for remoteItem in remoteItems {
+            guard !foreignIDs.contains(remoteItem.id) else { continue }
             let normalizedRemoteItem = MyVerseListItem(
                 id: remoteItem.id,
                 listId: list.id,
@@ -329,9 +335,6 @@ final class VerseListSyncCoordinator: ObservableObject {
                 if existing.remoteDocumentId == nil {
                     existing.remoteDocumentId = remoteItemDocumentId
                     existing.lastSyncedAt = Date()
-                    if existing.ownerUserId.isEmpty {
-                        existing.ownerUserId = userID
-                    }
                     existing.listId = list.id
                     didChange = true
                 }
@@ -377,10 +380,7 @@ final class VerseListSyncCoordinator: ObservableObject {
     private func merge(remote: MyVerseList, into local: MyVerseList, userID: String) -> Bool {
         var didChange = false
 
-        if local.ownerUserId.isEmpty {
-            local.ownerUserId = userID
-            didChange = true
-        }
+        guard local.ownerUserId == userID else { return false }
 
         if remote.updatedAt > local.updatedAt {
             if local.title != remote.title {
@@ -412,10 +412,7 @@ final class VerseListSyncCoordinator: ObservableObject {
     private func merge(remote: MyVerseListItem, into local: MyVerseListItem, listId: UUID, userID: String) -> Bool {
         var didChange = false
 
-        if local.ownerUserId.isEmpty {
-            local.ownerUserId = userID
-            didChange = true
-        }
+        guard local.ownerUserId == userID else { return false }
         if local.listId != listId {
             local.listId = listId
             didChange = true

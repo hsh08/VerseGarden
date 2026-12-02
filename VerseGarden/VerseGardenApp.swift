@@ -87,14 +87,19 @@ private struct AppSceneRootView: View {
                 authViewModel.startAuthStateListener()
                 await reminderScheduler.refreshAuthorizationStatus()
             }
-            .onChange(of: authViewModel.currentUser?.uid) { _, userID in
-                likedVerseStore.setActiveUserID(userID)
-                gardenActivityStore.setActiveUserID(userID)
+            .onReceive(authViewModel.$currentUser.map { $0?.uid }.removeDuplicates()) { userID in
+                writingPlanSyncCoordinator.stopSync()
+                verseListSyncCoordinator.stopSync()
                 qtStore.setActiveUserID(userID)
-                writingPlanSelectionStore.setActiveUserID(userID)
-                communityStore.clear()
                 communityQTSubmissionCoordinator.setActiveUserID(userID)
-                todayQuietTimeContentStore.clear()
+                let session = qtStore.session
+                if likedVerseStore.session != session { likedVerseSyncCoordinator.sessionChanged() }
+                likedVerseStore.setSession(session)
+                userProfileStore.setSession(session)
+                communityStore.setSession(session)
+                todayQuietTimeContentStore.setSession(session)
+                gardenActivityStore.setActiveUserID(userID)
+                writingPlanSelectionStore.setSession(session)
             }
             .onOpenURL { url in
                 deepLinkRouter.handle(url)
@@ -104,31 +109,31 @@ private struct AppSceneRootView: View {
     private func configureStoreSyncCallbacks() {
         syncCoordinator.garden = gardenActivityStore
         prayerSyncCoordinator.garden = gardenActivityStore
-        likedVerseStore.onLikeChanged = { verseId, isLiked in
+        likedVerseStore.onLikeChanged = { [weak store = likedVerseStore, coordinator = likedVerseSyncCoordinator] record, liked, session in
             Task { @MainActor in
-                await likedVerseSyncCoordinator.syncChange(
-                    verseId: verseId,
-                    isLiked: isLiked,
-                    createdAt: likedVerseStore.likedRecord(verseId: verseId)?.createdAt,
-                    userID: authViewModel.currentUser?.uid
-                )
+                guard let store else { return }
+                await coordinator.syncChange(record, isLiked: liked, session: session, store: store)
             }
         }
 
-        qtStore.onRecordChanged = { record in
+        qtStore.onRecordChanged = { record, session in
             Task { @MainActor in
                 await qtRecordSyncCoordinator.uploadRecord(
                     record,
-                    userID: authViewModel.currentUser?.uid
+                    session: session,
+                    store: qtStore
                 )
             }
         }
 
         writingPlanSelectionStore.onSelectionChanged = { selectedPlanId in
+            guard let session = userProfileStore.session, let user = authViewModel.currentUser,
+                  session.userID == user.uid else { return }
             Task { @MainActor in
+                guard session.isCurrent(in: userProfileStore.session) else { return }
                 await userProfileStore.updateSelectedWritingPlanId(
                     selectedPlanId,
-                    for: authViewModel.currentUser
+                    for: user
                 )
             }
         }
@@ -155,6 +160,7 @@ private struct AppRootView: View {
     @Query(sort: \MyVerseListItem.updatedAt, order: .reverse) private var widgetVerseItems: [MyVerseListItem]
     @State private var lastForegroundSyncAt: Date?
     @State private var isRunningRootSync = false
+    @State private var pendingLoginSync = false
 
     var body: some View {
         Group {
@@ -168,23 +174,27 @@ private struct AppRootView: View {
                 AuthView()
             }
         }
-        .task(id: authViewModel.currentUser?.uid) {
+        .task(id: likedVerseStore.session) {
+            guard !Task.isCancelled else { return }
             if let currentUser = authViewModel.currentUser {
                 await performUserDataSync(for: currentUser, force: true)
             } else {
-                userProfileStore.clear()
                 syncCoordinator.stopSync()
                 verseListSyncCoordinator.stopSync()
                 prayerSyncCoordinator.stopSync()
                 writingPlanSyncCoordinator.stopSync()
-                likedVerseStore.setActiveUserID(nil)
-                qtStore.setActiveUserID(nil)
-                writingPlanSelectionStore.setActiveUserID(nil)
-                communityStore.clear()
-                communityQTSubmissionCoordinator.setActiveUserID(nil)
-                todayQuietTimeContentStore.clear()
                 WidgetPayloadWriter.refresh(userID: nil, savedVerseItems: [])
             }
+        }
+        .task(id: likedVerseStore.session) {
+            guard let session = likedVerseStore.session else { return }
+            await likedVerseSyncCoordinator.syncForAuthenticatedUser(session: session, store: likedVerseStore)
+        }
+        .task(id: qtStore.session) {
+            guard let session = qtStore.session else { return }
+            await qtRecordSyncCoordinator.syncForAuthenticatedUser(userID: session.userID, store: qtStore)
+            guard !Task.isCancelled, qtStore.isCurrent(session) else { return }
+            await communityQTSubmissionCoordinator.flushPending(userID: session.userID, store: qtStore)
         }
         .onChange(of: scenePhase) { _, newPhase in
             guard newPhase == .active, let currentUser = authViewModel.currentUser else { return }
@@ -199,7 +209,11 @@ private struct AppRootView: View {
     }
 
     private func performUserDataSync(for currentUser: User, force: Bool) async {
-        guard !isRunningRootSync else { return }
+        guard !Task.isCancelled, Auth.auth().currentUser?.uid == currentUser.uid else { return }
+        guard !isRunningRootSync else {
+            if force { pendingLoginSync = true }
+            return
+        }
 
         if !force,
            let lastForegroundSyncAt,
@@ -211,35 +225,38 @@ private struct AppRootView: View {
         defer {
             isRunningRootSync = false
             lastForegroundSyncAt = Date()
+            if pendingLoginSync {
+                pendingLoginSync = false
+                if let latestUser = authViewModel.currentUser {
+                    Task { await performUserDataSync(for: latestUser, force: true) }
+                }
+            }
         }
 
-        likedVerseStore.setActiveUserID(currentUser.uid)
-        qtStore.setActiveUserID(currentUser.uid)
-        communityQTSubmissionCoordinator.setActiveUserID(currentUser.uid)
-        writingPlanSelectionStore.setActiveUserID(currentUser.uid)
+        guard let session = likedVerseStore.session, session.userID == currentUser.uid else { return }
 
+        var isCurrentLogin: Bool {
+            !Task.isCancelled && session.isCurrent(in: likedVerseStore.session)
+        }
         await userProfileStore.syncProfile(for: currentUser)
+        guard isCurrentLogin else { return }
         await communityStore.load(for: currentUser.uid, force: force)
+        guard isCurrentLogin else { return }
         await todayQuietTimeContentStore.loadTodayIfNeeded(
             community: communityStore.currentCommunity,
             force: force
         )
+        guard isCurrentLogin else { return }
         await userProfileStore.syncSelectedWritingPlanPreference(
             selectionStore: writingPlanSelectionStore,
             for: currentUser
         )
-        await likedVerseSyncCoordinator.syncForAuthenticatedUser(
-            userID: currentUser.uid,
-            store: likedVerseStore
-        )
-        await qtRecordSyncCoordinator.syncForAuthenticatedUser(
-            userID: currentUser.uid,
-            store: qtStore
-        )
-        await communityQTSubmissionCoordinator.flushPending(
-            userID: currentUser.uid,
-            store: qtStore
-        )
+        guard isCurrentLogin else { return }
+        if !force {
+            await likedVerseSyncCoordinator.syncForAuthenticatedUser(session: session, store: likedVerseStore)
+            await qtRecordSyncCoordinator.syncForAuthenticatedUser(userID: currentUser.uid, store: qtStore)
+            await communityQTSubmissionCoordinator.flushPending(userID: currentUser.uid, store: qtStore)
+        }
         await syncCoordinator.syncForAuthenticatedUser(
             userID: currentUser.uid,
             modelContext: modelContext
@@ -257,6 +274,7 @@ private struct AppRootView: View {
             userID: currentUser.uid,
             modelContext: modelContext
         )
+        guard isCurrentLogin else { return }
         WidgetPayloadWriter.refresh(
             userID: currentUser.uid,
             savedVerseItems: widgetVerseItems

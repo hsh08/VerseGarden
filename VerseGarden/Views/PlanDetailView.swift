@@ -399,13 +399,14 @@ struct PlanDetailView: View {
     }
 
     private func deletePlan() {
-        guard let userID else { return }
+        guard let userID, let session = writingPlanSelectionStore.session, session.userID == userID else { return }
         Task {
             let didDelete = await writingPlanSyncCoordinator.deletePlanIfNeeded(
                 localPlanID: plan.id,
                 userID: userID,
                 modelContext: modelContext
             )
+            guard session.isCurrent(in: writingPlanSelectionStore.session) else { return }
             if didDelete {
                 writingPlanSelectionStore.selectPlan(nil)
                 dismiss()

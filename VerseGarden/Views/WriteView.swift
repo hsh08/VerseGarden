@@ -312,6 +312,7 @@ struct WriteView: View {
             let isFinalVerse = currentIndex == verses.count - 1
             do {
                 try ScriptureWritingPlanService.recordSavedVerse(
+                    owner: record.ownerUserId,
                     planID: planID,
                     assignmentID: assignmentID,
                     recordID: record.id,

@@ -28,6 +28,7 @@ struct FirestoreLikedVerseService {
                 }
         }
 
+        guard Auth.auth().currentUser?.uid == userID else { throw FirestoreSyncError.notAuthenticated }
         return snapshot.documents.map { document in
             let data = document.data()
             return LikedVerseRecord(

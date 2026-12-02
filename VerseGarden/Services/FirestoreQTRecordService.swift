@@ -28,6 +28,7 @@ struct FirestoreQTRecordService {
                 }
         }
 
+        guard Auth.auth().currentUser?.uid == userID else { throw FirestoreSyncError.notAuthenticated }
         return snapshot.documents.compactMap(makeRecord)
     }
 

@@ -11,7 +11,7 @@ final class CommunityQTSubmissionCoordinator: ObservableObject {
     private let baseStorageKey = "versegarden_pending_community_qt_submissions"
     private var activeUserID: String?
     private var pendingItems: [PendingCommunityQTSubmission] = []
-    private var isFlushing = false
+    private var flushingSession: QTStore.Session?
 
     init(
         callableService: CommunityCallableService? = nil,
@@ -27,8 +27,8 @@ final class CommunityQTSubmissionCoordinator: ObservableObject {
         loadPendingItems()
     }
 
-    func submitCompletedRecord(_ record: QTRecord, store: QTStore) async {
-        guard let userID = validatedCurrentUserID(),
+    func submitCompletedRecord(_ record: QTRecord, session: QTStore.Session, store: QTStore) async {
+        guard store.isCurrent(session), let userID = validatedCurrentUserID(for: session.userID),
               let pendingItem = PendingCommunityQTSubmission(record: record) else {
             return
         }
@@ -38,17 +38,19 @@ final class CommunityQTSubmissionCoordinator: ObservableObject {
     }
 
     func flushPending(userID: String, store: QTStore) async {
-        guard validatedCurrentUserID(for: userID) != nil,
+        guard let session = store.session, session.userID == userID, store.isCurrent(session),
+              validatedCurrentUserID(for: userID) != nil,
               !pendingItems.isEmpty,
-              !isFlushing else {
+              flushingSession != session else {
             return
         }
 
-        isFlushing = true
-        defer { isFlushing = false }
+        flushingSession = session
+        defer { if flushingSession == session { flushingSession = nil } }
 
         var attemptedIDs = Set<String>()
         while let item = pendingItems.first(where: { !attemptedIDs.contains($0.id) }) {
+            guard store.isCurrent(session), activeUserID == userID else { return }
             attemptedIDs.insert(item.id)
 
             guard let record = record(for: item, in: store), item.matches(record) else {
@@ -65,6 +67,7 @@ final class CommunityQTSubmissionCoordinator: ObservableObject {
 
             do {
                 let result = try await callableService.submitCommunityQT(request)
+                guard store.isCurrent(session), activeUserID == userID else { return }
                 remove(item)
                 debugLog(
                     result.alreadySubmitted
@@ -73,6 +76,7 @@ final class CommunityQTSubmissionCoordinator: ObservableObject {
                     item: item
                 )
             } catch let failure as CommunityQTSubmissionFailure {
+                guard store.isCurrent(session), activeUserID == userID else { return }
                 switch failure {
                 case .unauthenticated:
                     return

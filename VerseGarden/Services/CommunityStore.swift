@@ -13,7 +13,7 @@ final class CommunityStore: ObservableObject {
     private let callableService: CommunityCallableService
     private let firestoreService: CommunityFirestoreService
     private let defaults: UserDefaults
-    private var activeUserID: String?
+    private var session: AccountSession?
 
     init(
         callableService: CommunityCallableService? = nil,
@@ -26,25 +26,21 @@ final class CommunityStore: ObservableObject {
     }
 
     func load(for userID: String, force: Bool = false) async {
-        guard !userID.isEmpty else {
-            clear()
-            return
-        }
-        if activeUserID != userID {
-            clear()
-            activeUserID = userID
-        }
+        guard let session, session.userID == userID, session.isCurrent(in: self.session) else { return }
         guard force || !hasLoaded else { return }
 
         isLoading = true
         errorMessage = nil
         defer {
-            isLoading = false
-            hasLoaded = true
+            if session.isCurrent(in: self.session) {
+                isLoading = false
+                hasLoaded = true
+            }
         }
 
         do {
             let fetched = try await callableService.fetchMyCommunities()
+            guard session.isCurrent(in: self.session) else { return }
             memberships = fetched
             let operational = fetched.filter(\.isOperational)
             let preferredId = defaults.string(forKey: selectionKey(userID: userID))
@@ -54,28 +50,34 @@ final class CommunityStore: ObservableObject {
 
             if let selected {
                 defaults.set(selected.communityId, forKey: selectionKey(userID: userID))
-                currentCommunity = try await firestoreService.fetchCommunity(id: selected.communityId)
+                let community = try await firestoreService.fetchCommunity(id: selected.communityId)
+                guard session.isCurrent(in: self.session) else { return }
+                currentCommunity = community
             } else {
                 currentCommunity = nil
             }
         } catch {
+            guard session.isCurrent(in: self.session) else { return }
             errorMessage = (error as? LocalizedError)?.errorDescription
                 ?? "공동체 정보를 불러오지 못했습니다."
         }
     }
 
     func refresh() async {
-        guard let activeUserID else { return }
+        guard let activeUserID = session?.userID else { return }
         await load(for: activeUserID, force: true)
     }
 
     func redeemInvite(code: String) async throws -> CommunityJoinResult {
+        guard let session, session.isCurrent(in: self.session) else { throw CommunityError.notAuthenticated }
         let result = try await callableService.redeemInvite(code: code)
-        guard let activeUserID else {
+        guard session.isCurrent(in: self.session) else {
             throw CommunityError.notAuthenticated
         }
+        let activeUserID = session.userID
         defaults.set(result.communityId, forKey: selectionKey(userID: activeUserID))
         await load(for: activeUserID, force: true)
+        guard session.isCurrent(in: self.session) else { throw CommunityError.notAuthenticated }
         return result
     }
 
@@ -83,14 +85,15 @@ final class CommunityStore: ObservableObject {
         await refresh()
     }
 
-    func clear() {
+    func setSession(_ next: AccountSession?) {
+        guard next != session else { return }
+        session = next
         memberships = []
         currentMembership = nil
         currentCommunity = nil
         isLoading = false
         hasLoaded = false
         errorMessage = nil
-        activeUserID = nil
     }
 
     private func selectionKey(userID: String) -> String {

@@ -8,52 +8,66 @@ final class LikedVerseSyncCoordinator: ObservableObject {
     @Published var errorMessage: String?
 
     private let service = FirestoreLikedVerseService()
-    private var syncingUserID: String?
+    private var syncingSession: AccountSession?
 
-    func syncForAuthenticatedUser(userID: String?, store: LikedVerseStore) async {
-        guard let userID = validatedCurrentUserID(for: userID) else {
-            return
-        }
+    func sessionChanged() {
+        syncingSession = nil
+        isSyncing = false
+        errorMessage = nil
+    }
 
-        guard syncingUserID != userID else { return }
-        syncingUserID = userID
+    func syncForAuthenticatedUser(session: AccountSession, store: LikedVerseStore) async {
+        guard session.isCurrent(in: store.session), !Task.isCancelled, syncingSession != session else { return }
+        syncingSession = session
         isSyncing = true
         errorMessage = nil
         defer {
-            syncingUserID = nil
-            isSyncing = false
+            if syncingSession == session {
+                syncingSession = nil
+                isSyncing = false
+            }
         }
 
         do {
-            let localRecords = store.getLikedVerseRecords()
-            let remoteRecords = try await service.fetchLikedVerses(for: userID)
-
-            let mergedRecords = merge(localRecords: localRecords, remoteRecords: remoteRecords)
-            store.replaceLikedVerseRecordsFromSync(mergedRecords)
-
-            let remoteSet = Set(remoteRecords.map(\.verseId))
-            for record in localRecords where !remoteSet.contains(record.verseId) {
-                try await service.like(
-                    verseId: record.verseId,
-                    createdAt: record.createdAt,
-                    for: userID
-                )
+            let initialIDs = Set(store.likedVerseIds).union(store.pendingRemovals.keys)
+            let remote = try await service.fetchLikedVerses(for: session.userID)
+            guard session.isCurrent(in: store.session), !Task.isCancelled else { return }
+            let local = store.likedVerseRecords
+            let removedDuringFetch = initialIDs.subtracting(store.likedVerseIds)
+            let merged = merge(localRecords: local, remoteRecords: remote.filter { !removedDuringFetch.contains($0.verseId) })
+            guard store.replaceLikedVerseRecordsFromSync(merged, session: session) else { return }
+            let remoteIDs = Set(remote.map(\.verseId))
+            for record in local where !remoteIDs.contains(record.verseId) {
+                guard session.isCurrent(in: store.session), !Task.isCancelled else { return }
+                if store.isLiked(verseId: record.verseId) {
+                    try await service.like(verseId: record.verseId, createdAt: record.createdAt, for: session.userID)
+                }
+            }
+            for (id, token) in store.pendingRemovals {
+                guard session.isCurrent(in: store.session), !Task.isCancelled else { return }
+                if store.pendingRemovals[id] == token {
+                    try await service.unlike(verseId: id, for: session.userID)
+                    store.acknowledgeRemoval(id, token: token, session: session)
+                }
             }
         } catch {
+            guard session.isCurrent(in: store.session), !Task.isCancelled else { return }
             errorMessage = "저장한 말씀 동기화에 실패했습니다."
         }
     }
 
-    func syncChange(verseId: String, isLiked: Bool, createdAt: Date? = nil, userID: String?) async {
-        guard let userID = validatedCurrentUserID(for: userID) else { return }
-
+    func syncChange(_ record: LikedVerseRecord, isLiked: Bool, session: AccountSession, store: LikedVerseStore) async {
+        guard session.isCurrent(in: store.session), !Task.isCancelled,
+              store.isLiked(verseId: record.verseId) == isLiked else { return }
         do {
             if isLiked {
-                try await service.like(verseId: verseId, createdAt: createdAt ?? Date(), for: userID)
-            } else {
-                try await service.unlike(verseId: verseId, for: userID)
+                try await service.like(verseId: record.verseId, createdAt: record.createdAt, for: session.userID)
+            } else if let token = store.pendingRemovals[record.verseId] {
+                try await service.unlike(verseId: record.verseId, for: session.userID)
+                store.acknowledgeRemoval(record.verseId, token: token, session: session)
             }
         } catch {
+            guard session.isCurrent(in: store.session), !Task.isCancelled else { return }
             errorMessage = "말씀 저장 상태를 동기화하지 못했습니다."
         }
     }
@@ -75,15 +89,5 @@ final class LikedVerseSyncCoordinator: ObservableObject {
         }
 
         return merged
-    }
-
-    private func validatedCurrentUserID(for userID: String?) -> String? {
-        guard let currentUID = Auth.auth().currentUser?.uid,
-              let userID,
-              !userID.isEmpty,
-              currentUID == userID else {
-            return nil
-        }
-        return userID
     }
 }

@@ -1,25 +1,16 @@
 import Combine
 import Foundation
 
-struct LikedVerseRecord: Codable, Identifiable, Hashable {
-    let verseId: String
-    let createdAt: Date
-
-    var id: String { verseId }
-}
-
+@MainActor
 final class LikedVerseStore: ObservableObject {
     @Published private(set) var likedVerseRecords: [LikedVerseRecord] = []
-    var onLikeChanged: ((String, Bool) -> Void)?
-
+    @Published private(set) var session: AccountSession?
+    var onLikeChanged: ((LikedVerseRecord, Bool, AccountSession) -> Void)?
+    private(set) var pendingRemovals: [String: UUID] = [:]
     private let defaults: UserDefaults
-    private let baseStorageKey = "likedVerseIds"
-    private var activeUserID: String?
-    private var isApplyingSync = false
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        loadLikedVerseIds()
     }
 
     var likedVerseIds: [String] {
@@ -30,10 +21,14 @@ final class LikedVerseStore: ObservableObject {
         likedVerseRecords.count
     }
 
-    func setActiveUserID(_ userID: String?) {
-        guard activeUserID != userID else { return }
-        activeUserID = userID
-        loadLikedVerseIds()
+    func setSession(_ next: AccountSession?) {
+        guard next != session else { return }
+        likedVerseRecords = []
+        pendingRemovals = [:]
+        session = next
+        guard let next, next.isCurrent(in: session) else { return }
+        for id in defaults.stringArray(forKey: removalKey(next)) ?? [] { pendingRemovals[id] = UUID() }
+        loadLikedVerseIds(for: next)
     }
 
     func isLiked(verseId: String) -> Bool {
@@ -84,62 +79,45 @@ final class LikedVerseStore: ObservableObject {
         likedVerseRecords.first { $0.verseId == verseId }
     }
 
-    func replaceLikedVerseIdsFromSync(_ verseIds: [String]) {
-        let records = verseIds.map { LikedVerseRecord(verseId: $0, createdAt: Date()) }
-        replaceLikedVerseRecordsFromSync(records)
-    }
-
-    func replaceLikedVerseRecordsFromSync(_ records: [LikedVerseRecord]) {
-        isApplyingSync = true
-        likedVerseRecords = records.reduce(into: [LikedVerseRecord]()) { result, record in
-            let trimmed = record.verseId.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, !result.contains(where: { $0.verseId == trimmed }) else {
-                return
-            }
-            result.append(LikedVerseRecord(verseId: trimmed, createdAt: record.createdAt))
-        }
-        persistLikedVerseRecords()
-        isApplyingSync = false
+    @discardableResult
+    func replaceLikedVerseRecordsFromSync(_ records: [LikedVerseRecord], session: AccountSession) -> Bool {
+        guard session.isCurrent(in: self.session) else { return false }
+        return persist(uniqueRecords(records).filter { pendingRemovals[$0.verseId] == nil }, for: session)
     }
 
     private func like(verseId: String) {
-        guard !isLiked(verseId: verseId) else { return }
-        likedVerseRecords.insert(LikedVerseRecord(verseId: verseId, createdAt: Date()), at: 0)
-        persistLikedVerseRecords()
-        notifyLikeChanged(verseId: verseId, isLiked: true)
+        guard let session, session.isCurrent(in: self.session), !isLiked(verseId: verseId) else { return }
+        let record = LikedVerseRecord(verseId: verseId, createdAt: Date())
+        guard persist([record] + likedVerseRecords, for: session) else { return }
+        if let removal = pendingRemovals[verseId] {
+            acknowledgeRemoval(verseId, token: removal, session: session)
+        }
+        onLikeChanged?(record, true, session)
     }
 
     private func unlike(verseId: String) {
-        likedVerseRecords.removeAll { $0.verseId == verseId }
-        persistLikedVerseRecords()
-        notifyLikeChanged(verseId: verseId, isLiked: false)
+        guard let session, session.isCurrent(in: self.session),
+              let record = likedRecord(verseId: verseId) else { return }
+        pendingRemovals[verseId] = UUID()
+        defaults.set(Array(pendingRemovals.keys), forKey: removalKey(session))
+        guard persist(likedVerseRecords.filter { $0.verseId != verseId }, for: session) else { return }
+        onLikeChanged?(record, false, session)
     }
 
-    private func notifyLikeChanged(verseId: String, isLiked: Bool) {
-        guard !isApplyingSync else { return }
-        onLikeChanged?(verseId, isLiked)
+    func acknowledgeRemoval(_ verseId: String, token: UUID, session: AccountSession) {
+        guard session.isCurrent(in: self.session), pendingRemovals[verseId] == token else { return }
+        pendingRemovals.removeValue(forKey: verseId)
+        defaults.set(Array(pendingRemovals.keys), forKey: removalKey(session))
     }
 
-    private func loadLikedVerseIds() {
-        guard let data = defaults.data(forKey: storageKey) else {
-            likedVerseRecords = []
-            return
+    private func loadLikedVerseIds(for session: AccountSession) {
+        guard let data = defaults.data(forKey: storageKey(session)) else { return }
+        if let records = try? JSONDecoder().decode([LikedVerseRecord].self, from: data) {
+            likedVerseRecords = uniqueRecords(records).filter { pendingRemovals[$0.verseId] == nil }
+        } else if let ids = try? JSONDecoder().decode([String].self, from: data) {
+            let records = ids.map { LikedVerseRecord(verseId: $0, createdAt: Date()) }
+            replaceLikedVerseRecordsFromSync(records, session: session)
         }
-
-        if let decodedRecords = try? JSONDecoder().decode([LikedVerseRecord].self, from: data) {
-            likedVerseRecords = uniqueRecords(decodedRecords)
-            return
-        }
-
-        if let decodedIds = try? JSONDecoder().decode([String].self, from: data) {
-            likedVerseRecords = uniqueRecords(
-                decodedIds.map { LikedVerseRecord(verseId: $0, createdAt: Date()) }
-            )
-            persistLikedVerseRecords()
-            return
-        }
-
-        likedVerseRecords = []
     }
 
     private func uniqueRecords(_ records: [LikedVerseRecord]) -> [LikedVerseRecord] {
@@ -152,15 +130,13 @@ final class LikedVerseStore: ObservableObject {
         }
     }
 
-    private func persistLikedVerseRecords() {
-        guard let data = try? JSONEncoder().encode(likedVerseRecords) else { return }
-        defaults.set(data, forKey: storageKey)
+    private func persist(_ records: [LikedVerseRecord], for session: AccountSession) -> Bool {
+        guard let data = try? JSONEncoder().encode(records), session.isCurrent(in: self.session) else { return false }
+        defaults.set(data, forKey: storageKey(session))
+        likedVerseRecords = records
+        return true
     }
 
-    private var storageKey: String {
-        guard let activeUserID, !activeUserID.isEmpty else {
-            return baseStorageKey
-        }
-        return "\(baseStorageKey)_\(activeUserID)"
-    }
+    private func storageKey(_ session: AccountSession) -> String { "likedVerseIds_\(session.userID)" }
+    private func removalKey(_ session: AccountSession) -> String { "likedVersePendingRemovals_\(session.userID)" }
 }

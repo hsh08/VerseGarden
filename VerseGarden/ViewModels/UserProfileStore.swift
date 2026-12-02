@@ -10,6 +10,8 @@ final class UserProfileStore: ObservableObject {
     @Published var errorMessage: String?
     @Published private(set) var loadedUserID: String?
 
+    private(set) var session: AccountSession?
+
     private let service = FirestoreUserProfileService()
     private let defaults = UserDefaults.standard
 
@@ -24,10 +26,7 @@ final class UserProfileStore: ObservableObject {
     }
 
     func syncProfile(for user: User?) async {
-        guard let user else {
-            clear()
-            return
-        }
+        guard let user, let session, session.userID == user.uid, session.isCurrent(in: self.session) else { return }
 
         if loadedUserID != user.uid {
             profile = nil
@@ -39,6 +38,7 @@ final class UserProfileStore: ObservableObject {
 
         do {
             var resolvedProfile = try await service.ensureProfile(for: user)
+            guard session.isCurrent(in: self.session) else { return }
             if !resolvedProfile.onboardingCompleted, OnboardingState.hasCompleted(userID: user.uid) {
                 resolvedProfile = try await service.completeOnboarding(
                     selectedTopics: resolvedProfile.selectedTopics,
@@ -46,9 +46,12 @@ final class UserProfileStore: ObservableObject {
                     for: user
                 )
             }
-            resolvedProfile = try await reconcileFavoriteVerseId(in: resolvedProfile, for: user)
+            guard session.isCurrent(in: self.session) else { return }
+            resolvedProfile = try await reconcileFavoriteVerseId(in: resolvedProfile, for: user, session: session)
+            guard session.isCurrent(in: self.session) else { return }
             profile = resolvedProfile
         } catch {
+            guard session.isCurrent(in: self.session) else { return }
             errorMessage = "프로필 정보를 불러오지 못했습니다."
             profile = UserProfile(
                 id: user.uid,
@@ -65,7 +68,7 @@ final class UserProfileStore: ObservableObject {
     }
 
     func updateNickname(_ nickname: String, for user: User?) async {
-        guard let user else { return }
+        guard let user, let session, session.userID == user.uid, session.isCurrent(in: self.session) else { return }
 
         let trimmedNickname = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedNickname.isEmpty else {
@@ -82,8 +85,11 @@ final class UserProfileStore: ObservableObject {
         errorMessage = nil
 
         do {
-            profile = try await service.updateNickname(trimmedNickname, for: user)
+            let updatedProfile = try await service.updateNickname(trimmedNickname, for: user)
+            guard session.isCurrent(in: self.session) else { return }
+            profile = updatedProfile
         } catch {
+            guard session.isCurrent(in: self.session) else { return }
             errorMessage = "닉네임을 저장하지 못했습니다."
         }
 
@@ -91,7 +97,7 @@ final class UserProfileStore: ObservableObject {
     }
 
     func completeOnboarding(selectedTopics: [String], favoriteVerse: String, for user: User?) async {
-        guard let user else { return }
+        guard let user, let session, session.userID == user.uid, session.isCurrent(in: self.session) else { return }
 
         isSaving = true
         errorMessage = nil
@@ -102,9 +108,11 @@ final class UserProfileStore: ObservableObject {
                 favoriteVerse: favoriteVerse,
                 for: user
             )
+            guard session.isCurrent(in: self.session) else { return }
             profile = updatedProfile
             OnboardingState.complete(userID: user.uid)
         } catch {
+            guard session.isCurrent(in: self.session) else { return }
             errorMessage = "온보딩 설정을 저장하지 못했습니다."
         }
 
@@ -112,15 +120,18 @@ final class UserProfileStore: ObservableObject {
     }
 
     func updateFavoriteVerseId(_ verseId: String?, for user: User?) async {
-        guard let user else { return }
+        guard let user, let session, session.userID == user.uid, session.isCurrent(in: self.session) else { return }
 
         let normalizedVerseId = normalizedOptionalString(verseId)
         persistFavoriteVerseId(normalizedVerseId, userID: user.uid)
         errorMessage = nil
 
         do {
-            profile = try await service.updateFavoriteVerseId(normalizedVerseId, for: user)
+            let updatedProfile = try await service.updateFavoriteVerseId(normalizedVerseId, for: user)
+            guard session.isCurrent(in: self.session) else { return }
+            profile = updatedProfile
         } catch {
+            guard session.isCurrent(in: self.session) else { return }
             errorMessage = "대표 말씀을 동기화하지 못했습니다."
         }
     }
@@ -129,10 +140,10 @@ final class UserProfileStore: ObservableObject {
         selectionStore: WritingPlanSelectionStore,
         for user: User?
     ) async {
-        guard let user else { return }
+        guard let user, let session, session.userID == user.uid, session.isCurrent(in: self.session) else { return }
 
         if let remotePlanId = normalizedOptionalString(profile?.selectedWritingPlanId) {
-            selectionStore.applyRemoteSelection(remotePlanId)
+            selectionStore.applyRemoteSelection(remotePlanId, session: session)
             return
         }
 
@@ -142,19 +153,24 @@ final class UserProfileStore: ObservableObject {
     }
 
     func updateSelectedWritingPlanId(_ planId: String?, for user: User?) async {
-        guard let user else { return }
+        guard let user, let session, session.userID == user.uid, session.isCurrent(in: self.session) else { return }
 
         let normalizedPlanId = normalizedOptionalString(planId)
         errorMessage = nil
 
         do {
-            profile = try await service.updateSelectedWritingPlanId(normalizedPlanId, for: user)
+            let updatedProfile = try await service.updateSelectedWritingPlanId(normalizedPlanId, for: user)
+            guard session.isCurrent(in: self.session) else { return }
+            profile = updatedProfile
         } catch {
+            guard session.isCurrent(in: self.session) else { return }
             errorMessage = "선택한 필사 플랜을 동기화하지 못했습니다."
         }
     }
 
-    func clear() {
+    func setSession(_ next: AccountSession?) {
+        guard next != session else { return }
+        session = next
         profile = nil
         isLoadingProfile = false
         isSaving = false
@@ -162,7 +178,7 @@ final class UserProfileStore: ObservableObject {
         loadedUserID = nil
     }
 
-    private func reconcileFavoriteVerseId(in remoteProfile: UserProfile, for user: User) async throws -> UserProfile {
+    private func reconcileFavoriteVerseId(in remoteProfile: UserProfile, for user: User, session: AccountSession) async throws -> UserProfile {
         let remoteVerseId = normalizedOptionalString(remoteProfile.favoriteVerseId)
         let localVerseId = defaults.string(forKey: favoriteVerseStorageKey(userID: user.uid))
             .flatMap(normalizedOptionalString)
@@ -174,6 +190,7 @@ final class UserProfileStore: ObservableObject {
 
         if let localVerseId {
             let updatedProfile = try await service.updateFavoriteVerseId(localVerseId, for: user)
+            guard session.isCurrent(in: self.session) else { throw CancellationError() }
             persistFavoriteVerseId(localVerseId, userID: user.uid)
             return updatedProfile
         }

@@ -1,5 +1,4 @@
 import Combine
-import FirebaseAuth
 import Foundation
 
 @MainActor
@@ -8,51 +7,47 @@ final class QTRecordSyncCoordinator: ObservableObject {
     @Published var errorMessage: String?
 
     private let service = FirestoreQTRecordService()
-    private var syncingUserID: String?
+    private var syncingSession: QTStore.Session?
 
     func syncForAuthenticatedUser(userID: String?, store: QTStore) async {
-        guard let userID = validatedCurrentUserID(for: userID) else {
-            return
-        }
+        guard let session = store.session, session.userID == userID,
+              store.isCurrent(session), !Task.isCancelled, syncingSession != session else { return }
 
-        guard syncingUserID != userID else { return }
-        syncingUserID = userID
+        syncingSession = session
         isSyncing = true
         errorMessage = nil
         defer {
-            syncingUserID = nil
-            isSyncing = false
+            if syncingSession == session {
+                syncingSession = nil
+                isSyncing = false
+            }
         }
 
         do {
-            let remoteRecords = try await service.fetchRecords(for: userID)
-            store.mergeRecordsFromSync(remoteRecords)
+            let remoteRecords = try await service.fetchRecords(for: session.userID)
+            guard store.isCurrent(session), !Task.isCancelled else { return }
+            guard store.mergeRecordsFromSync(remoteRecords, session: session) else {
+                if store.isCurrent(session) { errorMessage = "QT 기록을 기기에 저장하지 못했습니다." }
+                return
+            }
 
             for record in store.records {
-                try await service.upsert(record, for: userID)
+                guard store.isCurrent(session), !Task.isCancelled else { return }
+                try await service.upsert(record, for: session.userID)
             }
         } catch {
+            guard store.isCurrent(session), !Task.isCancelled else { return }
             errorMessage = "QT 기록 동기화에 실패했습니다."
         }
     }
 
-    func uploadRecord(_ record: QTRecord, userID: String?) async {
-        guard let userID = validatedCurrentUserID(for: userID) else { return }
-
+    func uploadRecord(_ record: QTRecord, session: QTStore.Session, store: QTStore) async {
+        guard store.isCurrent(session), !Task.isCancelled else { return }
         do {
-            try await service.upsert(record, for: userID)
+            try await service.upsert(record, for: session.userID)
         } catch {
+            guard store.isCurrent(session), !Task.isCancelled else { return }
             errorMessage = "QT 기록을 동기화하지 못했습니다."
         }
-    }
-
-    private func validatedCurrentUserID(for userID: String?) -> String? {
-        guard let currentUID = Auth.auth().currentUser?.uid,
-              let userID,
-              !userID.isEmpty,
-              currentUID == userID else {
-            return nil
-        }
-        return userID
     }
 }

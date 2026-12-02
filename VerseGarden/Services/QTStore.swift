@@ -1,26 +1,32 @@
 import Combine
 import Foundation
 
+@MainActor
 final class QTStore: ObservableObject {
+    typealias Session = AccountSession
+
+    @Published private(set) var session: Session?
     @Published private(set) var records: [QTRecord] = []
-    var onRecordChanged: ((QTRecord) -> Void)?
+    var onRecordChanged: ((QTRecord, Session) -> Void)?
 
     private let defaults: UserDefaults
     private let calendar: Calendar
     private let baseStorageKey = "versegarden_qt_records"
-    private var activeUserID: String?
-    private var isApplyingSync = false
 
     init(defaults: UserDefaults = .standard, calendar: Calendar = .current) {
         self.defaults = defaults
         self.calendar = calendar
-        loadRecords()
     }
 
     func setActiveUserID(_ userID: String?) {
-        guard activeUserID != userID else { return }
-        activeUserID = userID
-        loadRecords()
+        guard session?.userID != userID else { return }
+        records = []
+        session = userID.flatMap { $0.isEmpty ? nil : Session(userID: $0) }
+        if let session, isCurrent(session) { loadRecords(for: session) }
+    }
+
+    func isCurrent(_ expected: Session) -> Bool {
+        expected.isCurrent(in: session)
     }
 
     func record(on date: Date = Date()) -> QTRecord? {
@@ -36,7 +42,8 @@ final class QTStore: ObservableObject {
         records.first { $0.id == id }
     }
 
-    func record(for content: QTContent) -> QTRecord {
+    func record(for content: QTContent, session: Session) -> QTRecord? {
+        guard isCurrent(session) else { return nil }
         let dateKey = content.contentDateKey ?? content.id
         if let existing = record(dateKey: dateKey) {
             guard shouldRefresh(existing, with: content) else {
@@ -44,14 +51,11 @@ final class QTStore: ObservableObject {
             }
 
             let refreshedRecord = refreshed(existing, with: content)
-            upsert(refreshedRecord)
-            return refreshedRecord
+            return upsert(refreshedRecord, session: session) ? refreshedRecord : nil
         }
 
         let newRecord = QTRecord(content: content, calendar: calendar)
-        records.insert(newRecord, at: 0)
-        persistRecords()
-        return newRecord
+        return persist([newRecord] + records, for: session) ? newRecord : nil
     }
 
     func isCompleted(on date: Date = Date()) -> Bool {
@@ -77,15 +81,15 @@ final class QTStore: ObservableObject {
         for content: QTContent,
         reflectionAnswer: String,
         applicationText: String,
-        prayerText: String
-    ) -> QTRecord {
-        var record = self.record(for: content)
+        prayerText: String,
+        session: Session
+    ) -> QTRecord? {
+        guard var record = self.record(for: content, session: session) else { return nil }
         record.reflectionAnswer = reflectionAnswer
         record.applicationText = applicationText
         record.prayerText = prayerText
         record.updatedAt = Date()
-        upsert(record)
-        return record
+        return upsert(record, session: session) ? record : nil
     }
 
     @discardableResult
@@ -93,25 +97,27 @@ final class QTStore: ObservableObject {
         content: QTContent,
         reflectionAnswer: String,
         applicationText: String,
-        prayerText: String
-    ) -> QTRecord {
-        var record = saveDraft(
+        prayerText: String,
+        session: Session
+    ) -> QTRecord? {
+        guard var record = saveDraft(
             for: content,
             reflectionAnswer: reflectionAnswer,
             applicationText: applicationText,
-            prayerText: prayerText
-        )
+            prayerText: prayerText,
+            session: session
+        ) else { return nil }
 
         if record.completedAt == nil {
             record.completedAt = Date()
         }
         record.updatedAt = Date()
-        upsert(record)
-        return record
+        return upsert(record, session: session) ? record : nil
     }
 
-    func mergeRecordsFromSync(_ remoteRecords: [QTRecord]) {
-        isApplyingSync = true
+    @discardableResult
+    func mergeRecordsFromSync(_ remoteRecords: [QTRecord], session: Session) -> Bool {
+        guard isCurrent(session) else { return false }
 
         var recordsById = Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0) })
         for remoteRecord in remoteRecords {
@@ -128,22 +134,20 @@ final class QTStore: ObservableObject {
             }
         }
 
-        records = Array(recordsById.values)
-            .sorted { $0.date > $1.date }
-        persistRecords()
-
-        isApplyingSync = false
+        return persist(recordsById.values.sorted { $0.date > $1.date }, for: session)
     }
 
-    private func upsert(_ record: QTRecord) {
-        if let index = records.firstIndex(where: { $0.id == record.id }) {
-            records[index] = record
+    private func upsert(_ record: QTRecord, session: Session) -> Bool {
+        var updated = records
+        if let index = updated.firstIndex(where: { $0.id == record.id }) {
+            updated[index] = record
         } else {
-            records.insert(record, at: 0)
+            updated.append(record)
         }
-        records.sort { $0.date > $1.date }
-        persistRecords()
-        notifyRecordChanged(record)
+        updated.sort { $0.date > $1.date }
+        guard persist(updated, for: session) else { return false }
+        onRecordChanged?(record, session)
+        return true
     }
 
     private func shouldRefresh(_ record: QTRecord, with content: QTContent) -> Bool {
@@ -211,13 +215,8 @@ final class QTStore: ObservableObject {
         )
     }
 
-    private func notifyRecordChanged(_ record: QTRecord) {
-        guard !isApplyingSync else { return }
-        onRecordChanged?(record)
-    }
-
-    private func loadRecords() {
-        guard let data = defaults.data(forKey: storageKey),
+    private func loadRecords(for session: Session) {
+        guard let data = defaults.data(forKey: storageKey(for: session)),
               let decoded = try? JSONDecoder().decode([QTRecord].self, from: data) else {
             records = []
             return
@@ -226,15 +225,14 @@ final class QTStore: ObservableObject {
         records = decoded.sorted { $0.date > $1.date }
     }
 
-    private func persistRecords() {
-        guard let data = try? JSONEncoder().encode(records) else { return }
-        defaults.set(data, forKey: storageKey)
+    private func persist(_ updated: [QTRecord], for session: Session) -> Bool {
+        guard let data = try? JSONEncoder().encode(updated), isCurrent(session) else { return false }
+        defaults.set(data, forKey: storageKey(for: session))
+        records = updated
+        return true
     }
 
-    private var storageKey: String {
-        guard let activeUserID, !activeUserID.isEmpty else {
-            return baseStorageKey
-        }
-        return "\(baseStorageKey)_\(activeUserID)"
+    private func storageKey(for session: Session) -> String {
+        "\(baseStorageKey)_\(session.userID)"
     }
 }

@@ -32,7 +32,7 @@ struct TodayQuietTimeView: View {
     @State private var applicationText = ""
     @State private var prayerText = ""
     @State private var completionMessage: String?
-    @State private var hasLoadedRecord = false
+    @State private var editingSession: QTStore.Session?
 
     private let calendar = Calendar.current
 
@@ -413,37 +413,41 @@ struct TodayQuietTimeView: View {
     }
 
     private func loadRecord() {
-        let record = qtStore.record(for: qtContent)
+        guard !Task.isCancelled, let session = editingSession ?? qtStore.session,
+              let record = qtStore.record(for: qtContent, session: session) else { return }
         reflectionAnswer = record.reflectionAnswer
         applicationText = record.applicationText
         prayerText = record.prayerText
-        hasLoadedRecord = true
+        editingSession = session
     }
 
     private func persistDraftIfLoaded() {
-        guard hasLoadedRecord else { return }
+        guard let editingSession else { return }
         qtStore.saveDraft(
             for: qtContent,
             reflectionAnswer: reflectionAnswer,
             applicationText: applicationText,
-            prayerText: prayerText
+            prayerText: prayerText,
+            session: editingSession
         )
     }
 
     private func completeQuietTime() {
-        guard canComplete else { return }
-        let completedRecord = qtStore.complete(
+        guard canComplete, let editingSession else { return }
+        guard let completedRecord = qtStore.complete(
             content: qtContent,
             reflectionAnswer: reflectionAnswer,
             applicationText: applicationText,
-            prayerText: prayerText
-        )
+            prayerText: prayerText,
+            session: editingSession
+        ) else { return }
 
         completionMessage = "오늘의 QT가 Garden에 심겼어요."
 
         Task { @MainActor in
             await communityQTSubmissionCoordinator.submitCompletedRecord(
                 completedRecord,
+                session: editingSession,
                 store: qtStore
             )
         }

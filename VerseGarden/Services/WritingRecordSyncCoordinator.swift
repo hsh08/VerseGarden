@@ -37,7 +37,6 @@ final class WritingRecordSyncCoordinator: ObservableObject {
         }
 
         do {
-            try assignLegacyRecords(to: userID, modelContext: modelContext)
             let remoteRecords: [WritingRecord] = try await service.fetchRecords(for: userID)
             guard validatedCurrentUserID(for: userID) != nil else { return }
             try reconcile(remoteRecords: remoteRecords, userID: userID, modelContext: modelContext)
@@ -120,25 +119,15 @@ final class WritingRecordSyncCoordinator: ObservableObject {
         return userID
     }
 
-    private func assignLegacyRecords(to userID: String, modelContext: ModelContext) throws {
-        let records = try fetchAllRecords(modelContext: modelContext)
-        let legacyRecords = records.filter { $0.ownerUserId.isEmpty }
-
-        guard !legacyRecords.isEmpty else { return }
-
-        for record in legacyRecords {
-            record.ownerUserId = userID
-        }
-
-        try modelContext.save()
-    }
-
     private func reconcile(
         remoteRecords: [WritingRecord],
         userID: String,
         modelContext: ModelContext
     ) throws {
-        let localRecords = try fetchAllRecords(modelContext: modelContext).filter { $0.ownerUserId == userID }
+        guard validatedCurrentUserID(for: userID) != nil else { return }
+        let allRecords = try fetchAllRecords(modelContext: modelContext)
+        let foreignIDs = Set(allRecords.filter { $0.ownerUserId != userID }.map(\.id))
+        let localRecords = allRecords.filter { $0.ownerUserId == userID }
         var localByRemoteDocumentId: [String: WritingRecord] = [:]
         var localByDuplicateKey: [String: WritingRecord] = [:]
 
@@ -152,6 +141,7 @@ final class WritingRecordSyncCoordinator: ObservableObject {
         var didChange = false
 
         for remoteRecord in remoteRecords {
+            guard !foreignIDs.contains(remoteRecord.id) else { continue }
             guard let remoteDocumentID = remoteRecord.remoteDocumentId else { continue }
 
             if localRecords.contains(where: { $0.pendingDeletion && $0.id == remoteRecord.id }) { continue }

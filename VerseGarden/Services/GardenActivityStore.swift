@@ -14,17 +14,17 @@ final class GardenActivityStore: ObservableObject {
     init(defaults: UserDefaults = .standard, calendar: Calendar = .current) {
         self.defaults = defaults
         self.calendar = calendar
-        loadActivities()
     }
 
     func setActiveUserID(_ userID: String?) {
         guard activeUserID != userID else { return }
         activeUserID = userID
-        loadActivities()
+        activities = []
+        if let userID, !userID.isEmpty { loadActivities() }
     }
 
     func addActivity(_ activity: GardenActivity) {
-        guard !isDuplicate(activity) else { return }
+        guard activeUserID != nil, !isDuplicate(activity) else { return }
         activities.insert(activity, at: 0)
         persistActivities()
     }
