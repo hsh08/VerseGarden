@@ -14,6 +14,7 @@ if [[ "${1:-}" == "--inside-emulator" ]]; then
   node --test --test-concurrency=1 functions/lib/community/invites.test.js functions/lib/community/submissions.test.js > "$QA_LOG_DIR/community-tests.log" 2>&1
   node --test --test-concurrency=1 firebase-tests/firestore.rules.test.mjs firebase-tests/account-deletion.rules.test.mjs > "$QA_LOG_DIR/rules-tests.log" 2>&1
   node firebase-tests/account-deletion.e2e.mjs > "$QA_LOG_DIR/e2e-tests.log" 2>&1
+  node firebase-tests/account-deletion.scheduler.mjs > "$QA_LOG_DIR/scheduler-tests.log" 2>&1
   printf 'PASS local account deletion suites. Logs: %s\n' "$QA_LOG_DIR"
   exit 0
 fi
