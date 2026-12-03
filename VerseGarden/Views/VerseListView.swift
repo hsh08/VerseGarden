@@ -93,6 +93,7 @@ struct VerseListView: View {
                             .lineLimit(4)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
 
