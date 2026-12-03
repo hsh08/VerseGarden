@@ -53,7 +53,7 @@ final class PrayerSyncCoordinator: ObservableObject {
     }
 
     func syncForAuthenticatedUser(userID: String?, modelContext: ModelContext) async {
-        guard let uid = userID, Auth.auth().currentUser?.uid == uid else { return }
+        guard let uid = userID, Auth.auth().currentUser?.uid == uid && AccountDataAccess.isAllowed(uid) else { return }
         guard syncing.insert(uid).inserted else { repeatSync.insert(uid); return }
         isSyncing = true
         defer {
@@ -66,7 +66,7 @@ final class PrayerSyncCoordinator: ObservableObject {
             do { try await sync(PrayerTemplate.self, uid, modelContext) } catch { failed = true }
             do { try await sync(PrayerWritingRecord.self, uid, modelContext) } catch { failed = true }
             do { try await sync(PrayerTopic.self, uid, modelContext) } catch { failed = true }
-            guard Auth.auth().currentUser?.uid == uid else { return }
+            guard Auth.auth().currentUser?.uid == uid && AccountDataAccess.isAllowed(uid) else { return }
             notice = failed ? "기기에 저장된 변경 사항이 있어요. 연결 후 다시 동기화해 주세요." : nil
         } while repeatSync.contains(uid)
     }
@@ -79,7 +79,7 @@ final class PrayerSyncCoordinator: ObservableObject {
 
     private func sync<T: PrayerSyncItem>(_ type: T.Type, _ uid: String, _ context: ModelContext) async throws {
         let documents = try await service.documents(T.collectionName, owner: uid)
-        guard Auth.auth().currentUser?.uid == uid else { return }
+        guard Auth.auth().currentUser?.uid == uid && AccountDataAccess.isAllowed(uid) else { return }
         let all = try context.fetch(FetchDescriptor<T>())
         let foreignIDs = Set(all.filter { $0.ownerUserId != uid }.map(\.id))
         let local = all.filter { $0.ownerUserId == uid }
@@ -137,13 +137,13 @@ final class PrayerSyncCoordinator: ObservableObject {
         }
         try context.save()
         for item in try context.fetch(FetchDescriptor<T>()) where item.ownerUserId == uid {
-            guard Auth.auth().currentUser?.uid == uid else { return }
+            guard Auth.auth().currentUser?.uid == uid && AccountDataAccess.isAllowed(uid) else { return }
             guard !ambiguousIDs.contains(item.id), !invalidDocuments.contains(item.remoteDocumentId ?? item.id.uuidString) else { continue }
             guard item.needsUpload || item.remoteDocumentId == nil || item.pendingDeletion else { continue }
             let revision = item.updatedAt
             let deletion = item.pendingDeletion
             let accepted = try await service.write(item, owner: uid)
-            guard Auth.auth().currentUser?.uid == uid else { return }
+            guard Auth.auth().currentUser?.uid == uid && AccountDataAccess.isAllowed(uid) else { return }
             guard accepted else { throw FirestoreSyncError.invalidSnapshot }
             guard item.updatedAt == revision, item.pendingDeletion == deletion else {
                 repeatSync.insert(uid)
@@ -169,7 +169,7 @@ final class PrayerSyncCoordinator: ObservableObject {
 
     @discardableResult
     func remove<T: PrayerSyncItem>(_ item: T, owner: String?, context: ModelContext) -> Bool {
-        guard let owner, Auth.auth().currentUser?.uid == owner, item.ownerUserId == owner else { return false }
+        guard let owner, Auth.auth().currentUser?.uid == owner && AccountDataAccess.isAllowed(owner), item.ownerUserId == owner else { return false }
         item.pendingDeletion = true
         do {
             if item is PrayerWritingRecord { try discardEditingDrafts(for: item.id, owner: owner, context: context) }

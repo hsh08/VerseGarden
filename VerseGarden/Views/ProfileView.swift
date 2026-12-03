@@ -728,6 +728,13 @@ private struct AccountSettingsView: View {
                 .opacity(0.72)
             }
 
+            NavigationLink {
+                AccountDeletionView()
+            } label: {
+                accountActionRow(title: "계정 삭제", subtitle: "개인 기록과 계정을 삭제합니다.", icon: "person.crop.circle.badge.minus", tint: .red)
+            }
+            .buttonStyle(.plain)
+
             Button {
                 showingLogoutConfirmation = true
             } label: {

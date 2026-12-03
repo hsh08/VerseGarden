@@ -7,7 +7,7 @@ struct FirestoreUserProfileService {
 
     func ensureProfile(for user: User) async throws -> UserProfile {
         let userID = user.uid
-        guard !userID.isEmpty, Auth.auth().currentUser?.uid == userID else {
+        guard !userID.isEmpty, Auth.auth().currentUser?.uid == userID && AccountDataAccess.isAllowed(userID) else {
             throw FirestoreSyncError.notAuthenticated
         }
 
@@ -41,7 +41,7 @@ struct FirestoreUserProfileService {
 
     func updateNickname(_ nickname: String, for user: User) async throws -> UserProfile {
         let userID = user.uid
-        guard !userID.isEmpty, Auth.auth().currentUser?.uid == userID else {
+        guard !userID.isEmpty, Auth.auth().currentUser?.uid == userID && AccountDataAccess.isAllowed(userID) else {
             throw FirestoreSyncError.notAuthenticated
         }
 
@@ -69,7 +69,7 @@ struct FirestoreUserProfileService {
         for user: User
     ) async throws -> UserProfile {
         let userID = user.uid
-        guard !userID.isEmpty, Auth.auth().currentUser?.uid == userID else {
+        guard !userID.isEmpty, Auth.auth().currentUser?.uid == userID && AccountDataAccess.isAllowed(userID) else {
             throw FirestoreSyncError.notAuthenticated
         }
 
@@ -106,7 +106,7 @@ struct FirestoreUserProfileService {
 
     func updateFavoriteVerseId(_ verseId: String?, for user: User) async throws -> UserProfile {
         let userID = user.uid
-        guard !userID.isEmpty, Auth.auth().currentUser?.uid == userID else {
+        guard !userID.isEmpty, Auth.auth().currentUser?.uid == userID && AccountDataAccess.isAllowed(userID) else {
             throw FirestoreSyncError.notAuthenticated
         }
 
@@ -128,7 +128,7 @@ struct FirestoreUserProfileService {
 
     func updateSelectedWritingPlanId(_ planId: String?, for user: User) async throws -> UserProfile {
         let userID = user.uid
-        guard !userID.isEmpty, Auth.auth().currentUser?.uid == userID else {
+        guard !userID.isEmpty, Auth.auth().currentUser?.uid == userID && AccountDataAccess.isAllowed(userID) else {
             throw FirestoreSyncError.notAuthenticated
         }
 

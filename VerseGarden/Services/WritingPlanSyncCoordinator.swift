@@ -196,7 +196,7 @@ final class WritingPlanSyncCoordinator: ObservableObject {
         guard let currentUID = Auth.auth().currentUser?.uid,
               let userID,
               !userID.isEmpty,
-              currentUID == userID else {
+              currentUID == userID, AccountDataAccess.isAllowed(userID) else {
             return nil
         }
         return userID

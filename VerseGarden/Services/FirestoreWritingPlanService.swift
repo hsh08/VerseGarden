@@ -168,7 +168,7 @@ struct FirestoreWritingPlanService {
     private func validateUser(_ userID: String) throws {
         guard let currentUID = Auth.auth().currentUser?.uid,
               !userID.isEmpty,
-              currentUID == userID else {
+              currentUID == userID, AccountDataAccess.isAllowed(userID) else {
             throw FirestoreSyncError.notAuthenticated
         }
     }

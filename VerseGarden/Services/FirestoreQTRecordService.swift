@@ -8,7 +8,7 @@ struct FirestoreQTRecordService {
     func fetchRecords(for userID: String) async throws -> [QTRecord] {
         guard let currentUID = Auth.auth().currentUser?.uid,
               !userID.isEmpty,
-              currentUID == userID else {
+              currentUID == userID, AccountDataAccess.isAllowed(userID) else {
             throw FirestoreSyncError.notAuthenticated
         }
 
@@ -28,14 +28,14 @@ struct FirestoreQTRecordService {
                 }
         }
 
-        guard Auth.auth().currentUser?.uid == userID else { throw FirestoreSyncError.notAuthenticated }
+        guard Auth.auth().currentUser?.uid == userID && AccountDataAccess.isAllowed(userID) else { throw FirestoreSyncError.notAuthenticated }
         return snapshot.documents.compactMap(makeRecord)
     }
 
     func upsert(_ record: QTRecord, for userID: String) async throws {
         guard let currentUID = Auth.auth().currentUser?.uid,
               !userID.isEmpty,
-              currentUID == userID else {
+              currentUID == userID, AccountDataAccess.isAllowed(userID) else {
             throw FirestoreSyncError.notAuthenticated
         }
 

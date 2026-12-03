@@ -8,7 +8,7 @@ struct FirestoreVerseListService {
     func fetchLists(for userID: String) async throws -> [MyVerseList] {
         guard let currentUID = Auth.auth().currentUser?.uid,
               !userID.isEmpty,
-              currentUID == userID else {
+              currentUID == userID, AccountDataAccess.isAllowed(userID) else {
             throw FirestoreSyncError.notAuthenticated
         }
 
@@ -36,7 +36,7 @@ struct FirestoreVerseListService {
     func createList(from list: MyVerseList, for userID: String) async throws -> String {
         guard let currentUID = Auth.auth().currentUser?.uid,
               !userID.isEmpty,
-              currentUID == userID else {
+              currentUID == userID, AccountDataAccess.isAllowed(userID) else {
             throw FirestoreSyncError.notAuthenticated
         }
 
@@ -74,7 +74,7 @@ struct FirestoreVerseListService {
         guard let currentUID = Auth.auth().currentUser?.uid,
               !userID.isEmpty,
               !listRemoteId.isEmpty,
-              currentUID == userID else {
+              currentUID == userID, AccountDataAccess.isAllowed(userID) else {
             throw FirestoreSyncError.notAuthenticated
         }
 
@@ -106,7 +106,7 @@ struct FirestoreVerseListService {
         guard let currentUID = Auth.auth().currentUser?.uid,
               !userID.isEmpty,
               !listRemoteId.isEmpty,
-              currentUID == userID else {
+              currentUID == userID, AccountDataAccess.isAllowed(userID) else {
             throw FirestoreSyncError.notAuthenticated
         }
 
@@ -154,7 +154,7 @@ struct FirestoreVerseListService {
         guard let currentUID = Auth.auth().currentUser?.uid,
               !userID.isEmpty,
               !listRemoteDocumentId.isEmpty,
-              currentUID == userID else {
+              currentUID == userID, AccountDataAccess.isAllowed(userID) else {
             throw FirestoreSyncError.notAuthenticated
         }
 
@@ -201,7 +201,7 @@ struct FirestoreVerseListService {
               !userID.isEmpty,
               !listId.isEmpty,
               !itemId.isEmpty,
-              currentUID == userID else {
+              currentUID == userID, AccountDataAccess.isAllowed(userID) else {
             throw FirestoreSyncError.notAuthenticated
         }
 
@@ -228,7 +228,7 @@ struct FirestoreVerseListService {
         guard let currentUID = Auth.auth().currentUser?.uid,
               !userId.isEmpty,
               !listRemoteId.isEmpty,
-              currentUID == userId else {
+              currentUID == userId, AccountDataAccess.isAllowed(userId) else {
             throw FirestoreSyncError.notAuthenticated
         }
 

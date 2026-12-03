@@ -4,7 +4,7 @@ import test from "node:test";
 import { initializeApp, deleteApp } from "firebase-admin/app";
 import { getAuth, type Auth } from "firebase-admin/auth";
 import { getFirestore, Timestamp, type Firestore, type DocumentReference } from "firebase-admin/firestore";
-import { requestDeletionCore, deletionStatusCore, runDeletionJob, retryDueDeletionJobs, type DeletionJob } from "./engine.js";
+import { requestDeletionCore, deletionStatusCore, runDeletionJob, retryDueDeletionJobs, RECEIPT_RECOVERY_MS, type DeletionJob } from "./engine.js";
 import { FENCES, JOBS, requireActiveAccounts } from "./guard.js";
 import { createCommunityInviteCore, redeemCommunityInviteCore, regenerateCommunityInviteCore, revokeCommunityInviteCore } from "../community/invites.js";
 import { setCommunityMemberRoleCore, getMyCommunitiesCore } from "../community/roles.js";
@@ -72,12 +72,16 @@ test("only authenticated, recently reauthenticated self requests are accepted; U
   assert.equal((await db.collection(FENCES).get()).size, 0);
   assert.equal((await db.collection(JOBS).get()).size, 0);
 });
-test("parallel repeated requests have one job; private status requires self or saved receipt", async () => {
+test("parallel repeated requests have one job; private status always requires a saved receipt and rejects foreign authenticated sessions", async () => {
   const jobs = await Promise.all([request(), request(), request()]);
   assert.equal(new Set(jobs.map(job => job.jobId)).size, 1);
   assert.equal((await db.collection(JOBS).get()).size, 1);
   const jobId = jobs[0].jobId;
   await denied(deletionStatusCore(db, caller("B"), { jobId }), "permission-denied");
+  await denied(deletionStatusCore(db, caller("A"), { jobId }), "permission-denied");
+  await denied(deletionStatusCore(db, caller("A"), { jobId, receiptToken: randomBytes(32).toString("hex") }), "permission-denied");
+  await denied(deletionStatusCore(db, caller("B"), { jobId, receiptToken: receipt }), "permission-denied");
+  assert.equal((await deletionStatusCore(db, caller("A"), { jobId, receiptToken: receipt })).status, "queued");
   await denied(deletionStatusCore(db, null, { jobId, receiptToken: randomBytes(32).toString("hex") }), "permission-denied");
   assert.equal((await deletionStatusCore(db, null, { jobId, receiptToken: receipt })).status, "queued");
 });
@@ -274,4 +278,79 @@ test("an old worker continuation cannot overwrite a replacement worker's complet
   const final = await db.doc(`${JOBS}/${job.jobId}`).get();
   assert.equal(final.get("status"), "completed");
   assert.equal(final.get("attempts"), 2);
+});
+
+test("V2 client identifier survives lost acknowledgement, Auth deletion and anonymous relaunch status recovery", async () => {
+  const requestId = '01234567-89ab-4cde-8fab-0123456789ab';
+  const result = await requestDeletionCore(db, auth, caller(), { confirm: true, receiptToken: receipt, requestId });
+  assert.equal(result.jobId, requestId);
+  // Simulate the app never saving/using result. Only the pre-dispatch ID and receipt remain.
+  assert.equal(await runDeletionJob(db, auth, requestId), 'completed');
+  await missing('A');
+  const recovered = await deletionStatusCore(db, null, { jobId: requestId, receiptToken: receipt });
+  assert.equal(recovered.status, 'completed');
+  const encoded = JSON.stringify(recovered);
+  for (const privateKey of ['uid', 'receiptHash', 'authCreationTime', 'attempts']) assert.ok(!(privateKey in recovered));
+  assert.ok(!encoded.includes(receipt));
+});
+test("V2 known policy hold is rejected before a fence or deletion job is created", async () => {
+  await db.doc('communities/shared/members/A').update({ role: 'leader' });
+  await denied(requestDeletionCore(db, auth, caller(), { confirm: true, receiptToken: receipt, requestId: '11234567-89ab-4cde-8fab-0123456789ab' }), 'failed-precondition');
+  assert.equal((await db.doc(`${FENCES}/A`).get()).exists, false);
+  assert.equal((await db.collection(JOBS).get()).size, 0);
+  assert.equal((await auth.getUser('A')).uid, 'A');
+});
+test("wrong receipts are throttled without locking out a legitimate recovery receipt", async () => {
+  const job = await request();
+  for (let n=0;n<20;n++) await denied(deletionStatusCore(db, null, { jobId: job.jobId, receiptToken: randomBytes(32).toString('hex') }), 'permission-denied');
+  await denied(deletionStatusCore(db, null, { jobId: job.jobId, receiptToken: randomBytes(32).toString('hex') }), 'resource-exhausted');
+  assert.equal((await deletionStatusCore(db, null, { jobId: job.jobId, receiptToken: receipt })).status, 'queued');
+});
+test("V2 request identifier collision never transfers ownership or deletes another account", async () => {
+  const requestId = '21234567-89ab-4cde-8fab-0123456789ab';
+  await requestDeletionCore(db, auth, caller(), { confirm: true, receiptToken: receipt, requestId });
+  await auth.createUser({uid:'C',email:'c@example.test',password:'local-synthetic-password'});
+  await denied(requestDeletionCore(db, auth, caller('C'), { confirm: true, receiptToken: randomBytes(32).toString('hex'), requestId }), 'already-exists');
+  assert.equal((await db.doc(`${FENCES}/C`).get()).exists, false);
+  assert.equal((await db.doc(`${JOBS}/${requestId}`).get()).get('uid'), 'A');
+  assert.equal((await auth.getUser('C')).uid, 'C');
+});
+test("policy discovered after partial cleanup keeps its checkpoint and never deletes Auth", async () => {
+  const job=await request();
+  assert.equal(await runDeletionJob(db,auth,job.jobId,{afterStep:async step=>{
+    if(step==='memberships') await db.doc('dailyQuietTimes/policy-later').set({createdBy:'A',updatedBy:'A'});
+  }}),'blocked_policy');
+  assert.equal((await auth.getUser('A')).uid,'A');
+  assert.equal((await db.doc(`${FENCES}/A`).get()).exists,true);
+  assert.equal((await db.doc('users/A').get()).exists,true);
+});
+
+
+test("receipt lookup expires 30 days after completion, never extends through polling or retries", async () => {
+  const job = await request();
+  const issuedBefore = Date.now() - 90 * 24 * 60 * 60 * 1000;
+  await db.collection(JOBS).doc(job.jobId).update({createdAt: Timestamp.fromMillis(issuedBefore)});
+  assert.equal((await deletionStatusCore(db, null, {jobId:job.jobId,receiptToken:receipt})).status,"queued");
+  assert.equal(await runDeletionJob(db,auth,job.jobId),"completed");
+  const ref=db.collection(JOBS).doc(job.jobId);
+  const finished=(await ref.get()).get("completedAt") as Timestamp;
+  const expiry=finished.toMillis()+RECEIPT_RECOVERY_MS;
+  assert.equal((await deletionStatusCore(db,null,{jobId:job.jobId,receiptToken:receipt},expiry-1)).status,"completed");
+  await denied(deletionStatusCore(db,null,{jobId:job.jobId,receiptToken:receipt},expiry),"permission-denied");
+  await denied(deletionStatusCore(db,caller("A"),{jobId:job.jobId,receiptToken:receipt},expiry),"permission-denied");
+  assert.equal((await ref.get()).get("completedAt").toMillis(),finished.toMillis());
+  assert.equal((await db.collection(FENCES).doc("A").get()).exists,true);
+  assert.equal((await auth.getUser("B")).uid,"B");
+});
+test("malformed/missing completion metadata and credential digests fail closed without secrets",async()=>{
+  const job=await request();const ref=db.collection(JOBS).doc(job.jobId);
+  for(const receiptToken of [undefined,"", "not-a-token", "F".repeat(64)]) {
+    await denied(deletionStatusCore(db,caller("A"),{jobId:job.jobId,receiptToken}),"permission-denied");
+  }
+  await ref.update({receiptHash:"broken"});
+  await denied(deletionStatusCore(db,null,{jobId:job.jobId,receiptToken:receipt}),"permission-denied");
+  await ref.update({receiptHash:createHash("sha256").update(receipt).digest("hex"),status:"completed",step:"complete"});
+  await denied(deletionStatusCore(db,null,{jobId:job.jobId,receiptToken:receipt}),"permission-denied");
+  await ref.update({completedAt:Timestamp.fromMillis(Date.now()+60000)});
+  await denied(deletionStatusCore(db,null,{jobId:job.jobId,receiptToken:receipt}),"permission-denied");
 });

@@ -12,11 +12,11 @@ compiler+=(-I "$scratch" -L "$scratch" -lFirebaseAuth)
     VerseGarden/ViewModels/UserProfileStore.swift scripts/tests/account-isolation/SharedStoreRegression.swift -o "$scratch/shared"
 "$scratch/shared"
 "${compiler[@]}" VerseGarden/Models/{WritingRecord,GardenActivity}.swift \
-    VerseGarden/Services/{WritingRecordSyncCoordinator,GardenActivityStore}.swift \
+    VerseGarden/Services/{AccountSession,WritingRecordSyncCoordinator,GardenActivityStore}.swift \
     scripts/tests/account-isolation/WritingOwnerRegression.swift -o "$scratch/writing"
 "$scratch/writing"
 "${compiler[@]}" VerseGarden/Models/{ScriptureWritingPlan,PlanDayAssignment}.swift \
-    VerseGarden/Services/WritingPlanSyncCoordinator.swift \
+    VerseGarden/Services/AccountSession.swift VerseGarden/Services/WritingPlanSyncCoordinator.swift \
     scripts/tests/account-isolation/PlanCallbackRegression.swift -o "$scratch/plan-callback"
 "$scratch/plan-callback"
 "${compiler[@]}" VerseGarden/Models/{PrayerTemplate,PrayerWritingRecord,PrayerTopic,PrayerDraft,LocalBibleVerse}.swift \

@@ -245,6 +245,7 @@ struct WriteView: View {
     }
 
     private func persistCurrentRecord() async -> Bool {
+        guard AccountDataAccess.isAllowed(authViewModel.currentUser?.uid) else { return false }
         guard let currentVerse else { return false }
         guard typingAnalysis.isComplete else { return false }
         guard !isSaving else { return false }
@@ -361,6 +362,7 @@ struct WriteView: View {
         identity: PlanWritingRecordIdentity
     ) -> WritingRecord? {
         let ownerUserId = authViewModel.currentUser?.uid ?? ""
+        guard AccountDataAccess.isAllowed(ownerUserId) else { return nil }
         let planId = identity.planId.uuidString
         let assignmentId = identity.assignmentId.uuidString
 

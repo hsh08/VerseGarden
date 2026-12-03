@@ -8,7 +8,7 @@ struct FirestoreWritingRecordService {
     func fetchRecords(for userID: String) async throws -> [WritingRecord] {
         guard let currentUID = Auth.auth().currentUser?.uid,
               !userID.isEmpty,
-              currentUID == userID else {
+              currentUID == userID, AccountDataAccess.isAllowed(userID) else {
             throw FirestoreSyncError.notAuthenticated
         }
 
@@ -70,7 +70,7 @@ struct FirestoreWritingRecordService {
     func createRecord(from record: WritingRecord, for userID: String) async throws -> String {
         guard let currentUID = Auth.auth().currentUser?.uid,
               !userID.isEmpty,
-              currentUID == userID else {
+              currentUID == userID, AccountDataAccess.isAllowed(userID) else {
             throw FirestoreSyncError.notAuthenticated
         }
 
@@ -165,7 +165,7 @@ struct FirestoreWritingRecordService {
     }
 
     func confirmMissing(_ key: String, owner: String) async throws -> Bool {
-        guard Auth.auth().currentUser?.uid == owner else { throw FirestoreSyncError.notAuthenticated }
+        guard Auth.auth().currentUser?.uid == owner && AccountDataAccess.isAllowed(owner) else { throw FirestoreSyncError.notAuthenticated }
         let ref = database.collection("users").document(owner).collection("writingRecords").document(key)
         let snapshot = try await ref.getDocument(source: .server)
         return !snapshot.metadata.isFromCache && !snapshot.metadata.hasPendingWrites && !snapshot.exists
@@ -175,7 +175,7 @@ struct FirestoreWritingRecordService {
         guard let currentUID = Auth.auth().currentUser?.uid,
               !userID.isEmpty,
               !recordId.isEmpty,
-              currentUID == userID else {
+              currentUID == userID, AccountDataAccess.isAllowed(userID) else {
             throw FirestoreSyncError.notAuthenticated
         }
 

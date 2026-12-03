@@ -100,7 +100,7 @@ extension PrayerTopic: PrayerSyncItem {
 
 struct FirestorePrayerService {
     private func collection(_ name: String, owner: String) throws -> CollectionReference {
-        guard !owner.isEmpty, Auth.auth().currentUser?.uid == owner else { throw FirestoreSyncError.notAuthenticated }
+        guard !owner.isEmpty, Auth.auth().currentUser?.uid == owner && AccountDataAccess.isAllowed(owner) else { throw FirestoreSyncError.notAuthenticated }
         return Firestore.firestore().collection("users").document(owner).collection(name)
     }
 

@@ -19,6 +19,7 @@ export {
 export { submitCommunityQT } from "./community/submissions.js";
 
 export {
+  preflightAccountDeletion,
   requestAccountDeletion,
   getAccountDeletionStatus,
   processAccountDeletion,

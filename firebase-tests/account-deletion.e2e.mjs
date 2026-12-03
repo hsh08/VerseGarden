@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomBytes, createHash } from 'node:crypto';
+import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { initializeApp, deleteApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, createUserWithEmailAndPassword, signInWithEmailAndPassword } from 'firebase/auth';
@@ -47,7 +47,13 @@ try{
  const receiptToken=randomBytes(32).toString('hex');
  await denied(httpsCallable(b.functions,'requestAccountDeletion')({uid:au.uid,confirm:true,receiptToken}),'functions/invalid-argument');
  await denied(httpsCallable(statusClient.functions,'requestAccountDeletion')({confirm:true,receiptToken}),'functions/unauthenticated');
- const {data:requested}=await httpsCallable(a.functions,'requestAccountDeletion')({confirm:true,receiptToken});
+ const requestId=randomUUID();
+ await httpsCallable(a.functions,'requestAccountDeletion')({confirm:true,receiptToken,requestId});
+ await denied(httpsCallable(b.functions,'getAccountDeletionStatus')({jobId:requestId,receiptToken}),'functions/permission-denied');
+ await denied(httpsCallable(a.functions,'getAccountDeletionStatus')({jobId:requestId}),'functions/permission-denied');
+
+ // Discard the server acknowledgement; recovery uses only the pre-dispatch ID.
+ const requested={jobId:requestId};
  assert.ok(requested.jobId);
  for(const old of [a,second]){
   await denied(setDoc(doc(old.db,'users',au.uid,'qtRecords','stale-callback'),{synthetic:true}),'permission-denied');

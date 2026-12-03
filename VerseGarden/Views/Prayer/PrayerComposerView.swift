@@ -167,7 +167,7 @@ struct PrayerComposerView: View {
     }
 
     private func persistDraft() {
-        guard saved == nil, !busy, let uid = sessionOwner, auth.currentUser?.uid == uid,
+        guard saved == nil, !busy, let uid = sessionOwner, auth.currentUser?.uid == uid, AccountDataAccess.isAllowed(uid),
               record.map({ $0.ownerUserId == uid }) ?? true else { return }
         do {
             if let draft {
@@ -186,7 +186,7 @@ struct PrayerComposerView: View {
     }
 
     private func finish() {
-        guard !busy, saved == nil, let uid = sessionOwner, auth.currentUser?.uid == uid,
+        guard !busy, saved == nil, let uid = sessionOwner, auth.currentUser?.uid == uid, AccountDataAccess.isAllowed(uid),
               draft.map({ $0.owner == uid }) ?? true, record.map({ $0.ownerUserId == uid && !$0.pendingDeletion }) ?? true else { return }
         focusedField = nil
         busy = true

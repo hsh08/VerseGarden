@@ -17,16 +17,19 @@ export type DeletionJob = {
   uid: string; jobId: string; receiptHash: string; authCreationTime: string;
   status: Status; step: Step; attempts: number; blockers: Blocker[];
   leaseToken?: string; leaseExpiresAt?: Timestamp; nextAttemptAt?: Timestamp;
-  serverDataVerifiedAt?: Timestamp;
+  serverDataVerifiedAt?: Timestamp; completedAt?: Timestamp;
 };
 export type JobStatus = { jobId: string; status: Status; step: Step; blockers: Blocker[]; attempts: number };
 const LEASE_MS = 120_000;
+// Lookup authorization lifetime only; does not delete jobs/fences or shorten an active job.
+export const RECEIPT_RECOVERY_MS = 30 * 24 * 60 * 60 * 1000;
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 function status(job: DeletionJob): JobStatus {
   return { jobId: job.jobId, status: job.status, step: job.step, blockers: job.blockers, attempts: job.attempts };
 }
 function receiptMatches(receipt: unknown, digest: string): boolean {
   return typeof receipt === "string" && /^[a-f0-9]{64}$/.test(receipt)
+    && typeof digest === "string" && /^[a-f0-9]{64}$/.test(digest)
     && timingSafeEqual(Buffer.from(hash(receipt), "hex"), Buffer.from(digest, "hex"));
 }
 function inputObject(input: unknown): Record<string, unknown> {
@@ -40,10 +43,14 @@ export async function requestDeletionCore(
 ): Promise<JobStatus> {
   const caller = requireAuth(authInput);
   const data = inputObject(input);
-  if (Object.keys(data).some(key => !["confirm", "receiptToken"].includes(key))
+  if (Object.keys(data).some(key => !["confirm", "receiptToken", "requestId"].includes(key))
       || data.confirm !== true || typeof data.receiptToken !== "string"
       || !/^[a-f0-9]{64}$/.test(data.receiptToken)) {
     throw new HttpsError("invalid-argument", "Confirm deletion and provide a persistent 32-byte receipt token; UID overrides are forbidden.");
+  }
+  const requestId = data.requestId;
+  if (requestId !== undefined && (typeof requestId !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(requestId))) {
+    throw new HttpsError("invalid-argument", "Invalid request identifier.");
   }
   const authTime = caller.token?.auth_time;
   if (typeof authTime !== "number" || !Number.isFinite(authTime)
@@ -59,24 +66,32 @@ export async function requestDeletionCore(
   }
   if (user.disabled) throw new HttpsError("permission-denied", "Account is disabled.");
   const fence = db.collection(FENCES).doc(caller.uid);
-  const newJob = db.collection(JOBS).doc(randomUUID());
+  const newJob = db.collection(JOBS).doc(typeof requestId === "string" ? requestId : randomUUID());
+  // V2 checks known policy holds BEFORE fencing a normal, still usable account.
+  // A later policy change is still caught by the worker and stays safely fenced.
+  if (requestId && !(await fence.get()).exists) {
+    const preview = await preflightDeletionCore(db, authService, authInput);
+    if (!preview.eligible) throw new HttpsError("failed-precondition", "A policy decision is required before deletion.", { blockers: preview.blockers, accepted: false });
+  }
   return db.runTransaction(async transaction => {
     const existing = await transaction.get(fence);
     if (existing.exists) {
       const existingJob = await transaction.get(db.collection(JOBS).doc(existing.get("jobId")));
       if (!existingJob.exists || existingJob.get("uid") !== caller.uid) throw new HttpsError("internal", "Deletion job is inconsistent.");
       const job = existingJob.data() as DeletionJob;
-      if (!receiptMatches(data.receiptToken, job.receiptHash)) {
-        throw new HttpsError("failed-precondition", "Use the saved receipt token or authenticated status lookup.");
+      if ((requestId && requestId !== job.jobId) || !receiptMatches(data.receiptToken, job.receiptHash)) {
+        throw new HttpsError("failed-precondition", "Use the saved request identifier and receipt token.");
       }
       // Explicit repeat requests may retry a failed/policy-held job after its cause
       // is resolved. They never reset a checkpoint or create a second job.
       if (job.status === "retryable" || job.status === "blocked_policy") {
-        transaction.update(existingJob.ref, { status: "queued", nextAttemptAt: Timestamp.fromMillis(now), updatedAt: Timestamp.fromMillis(now) });
+        transaction.update(existingJob.ref, { status: "queued", blockers: [], nextAttemptAt: Timestamp.fromMillis(now), updatedAt: Timestamp.fromMillis(now) });
         job.status = "queued";
       }
-      return status(job);
+      return { ...status(job), blockers: job.status === "queued" ? [] : job.blockers };
     }
+    const collision = await transaction.get(newJob);
+    if (collision.exists) throw new HttpsError("already-exists", "Request identifier is unavailable.");
     const job: DeletionJob = {
       uid: caller.uid, jobId: newJob.id, receiptHash: hash(receiptToken),
       authCreationTime: user.metadata.creationTime, status: "queued", step: "policy", attempts: 0,
@@ -88,7 +103,7 @@ export async function requestDeletionCore(
   });
 }
 
-export async function deletionStatusCore(db: Firestore, auth: CallableAuth, input: unknown): Promise<JobStatus> {
+export async function deletionStatusCore(db: Firestore, auth: CallableAuth, input: unknown, now = Date.now()): Promise<Omit<JobStatus, "attempts">> {
   const data = inputObject(input);
   if (Object.keys(data).some(key => !["jobId", "receiptToken"].includes(key))
       || typeof data.jobId !== "string" || !/^[a-f0-9-]{36}$/.test(data.jobId)) {
@@ -96,11 +111,37 @@ export async function deletionStatusCore(db: Firestore, auth: CallableAuth, inpu
   }
   const snapshot = await db.collection(JOBS).doc(data.jobId).get();
   const job = snapshot.data() as DeletionJob | undefined;
-  if (!job || (auth?.uid !== job.uid && !receiptMatches(data.receiptToken, job.receiptHash))) {
+  // Receipt is mandatory even for the owner. An authenticated foreign UID can
+  // never downgrade itself to bearer access on this endpoint.
+  const completedAt = job?.completedAt;
+  const recoveryOpen = job?.status !== "completed" || (completedAt instanceof Timestamp
+    && completedAt.toMillis() <= now && now - completedAt.toMillis() < RECEIPT_RECOVERY_MS);
+  if (!job || !receiptMatches(data.receiptToken, job.receiptHash)
+      || (auth != null && auth.uid !== job.uid) || !recoveryOpen) {
+    if (job) {
+      await db.runTransaction(async transaction => {
+        const snapshot = await transaction.get(snapshotRef(db, data.jobId as string));
+        const started = snapshot.get("invalidStatusWindow") as Timestamp | undefined;
+        const count = started && now - started.toMillis() < 60_000 ? Number(snapshot.get("invalidStatusCount") ?? 0) : 0;
+        if (count >= 20) throw new HttpsError("resource-exhausted", "Try again later.");
+        transaction.update(snapshot.ref, { invalidStatusWindow: count ? started : Timestamp.fromMillis(now), invalidStatusCount: count + 1 });
+      });
+    }
     throw new HttpsError("permission-denied", "Deletion status is private.");
   }
   // No user content, UID, document paths or credential hashes leave this endpoint.
-  return { ...status(job), blockers: job.blockers.map(blocker => ({ kind: blocker.kind })) };
+  return { jobId: job.jobId, status: job.status, step: job.step, blockers: job.blockers.map(blocker => ({ kind: blocker.kind })) };
+}
+
+function snapshotRef(db: Firestore, id: string) { return db.collection(JOBS).doc(id); }
+
+export async function preflightDeletionCore(db: Firestore, auth: Auth, input: CallableAuth): Promise<{ eligible: boolean; blockers: Blocker[] }> {
+  const caller = requireAuth(input);
+  const user = await auth.getUser(caller.uid);
+  const preview: DeletionJob = { uid: caller.uid, jobId: "preview", receiptHash: "", authCreationTime: user.metadata.creationTime,
+    status: "queued", step: "policy", attempts: 0, blockers: [] };
+  const blockers = await findPolicyBlockers(db, auth, preview);
+  return { eligible: !blockers.length, blockers: [...new Set(blockers.map(item => item.kind))].map(kind => ({ kind })) };
 }
 
 function scoped(snapshot: DocumentSnapshot, collection: string): boolean {
@@ -177,7 +218,7 @@ export async function runDeletionJob(
     if (job.status === "retryable" && (job.nextAttemptAt?.toMillis() ?? 0) > Date.now()) return false;
     if (job.leaseToken && (job.leaseExpiresAt?.toMillis() ?? 0) > Date.now()) return false;
     transaction.update(ref, {
-      status: "running", leaseToken: lease, leaseExpiresAt: Timestamp.fromMillis(Date.now() + LEASE_MS),
+      status: "running", blockers: [], leaseToken: lease, leaseExpiresAt: Timestamp.fromMillis(Date.now() + LEASE_MS),
       nextAttemptAt: Timestamp.fromMillis(Date.now() + LEASE_MS),
       attempts: FieldValue.increment(1), updatedAt: Timestamp.now()
     });
@@ -271,7 +312,7 @@ export async function runDeletionJob(
           if (snapshot.get("leaseToken") !== lease) throw new LeaseLost();
           transaction.update(db.collection(FENCES).doc(job.uid), { state: "deleted" });
           transaction.update(ref, {
-            status: "completed", completedAt: Timestamp.now(), updatedAt: Timestamp.now(),
+            status: "completed", blockers: [], completedAt: Timestamp.now(), updatedAt: Timestamp.now(),
             leaseToken: FieldValue.delete(), leaseExpiresAt: FieldValue.delete(), nextAttemptAt: FieldValue.delete(), lastError: FieldValue.delete()
           });
         });

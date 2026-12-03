@@ -8,7 +8,7 @@ struct FirestoreLikedVerseService {
     func fetchLikedVerses(for userID: String) async throws -> [LikedVerseRecord] {
         guard let currentUID = Auth.auth().currentUser?.uid,
               !userID.isEmpty,
-              currentUID == userID else {
+              currentUID == userID, AccountDataAccess.isAllowed(userID) else {
             throw FirestoreSyncError.notAuthenticated
         }
 
@@ -28,7 +28,7 @@ struct FirestoreLikedVerseService {
                 }
         }
 
-        guard Auth.auth().currentUser?.uid == userID else { throw FirestoreSyncError.notAuthenticated }
+        guard Auth.auth().currentUser?.uid == userID && AccountDataAccess.isAllowed(userID) else { throw FirestoreSyncError.notAuthenticated }
         return snapshot.documents.map { document in
             let data = document.data()
             return LikedVerseRecord(
@@ -42,7 +42,7 @@ struct FirestoreLikedVerseService {
         guard let currentUID = Auth.auth().currentUser?.uid,
               !userID.isEmpty,
               !verseId.isEmpty,
-              currentUID == userID else {
+              currentUID == userID, AccountDataAccess.isAllowed(userID) else {
             throw FirestoreSyncError.notAuthenticated
         }
 
@@ -72,7 +72,7 @@ struct FirestoreLikedVerseService {
         guard let currentUID = Auth.auth().currentUser?.uid,
               !userID.isEmpty,
               !verseId.isEmpty,
-              currentUID == userID else {
+              currentUID == userID, AccountDataAccess.isAllowed(userID) else {
             throw FirestoreSyncError.notAuthenticated
         }
 

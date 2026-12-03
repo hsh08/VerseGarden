@@ -1,6 +1,8 @@
 import Combine
 import FirebaseAuth
 import FirebaseCore
+import FirebaseFirestore
+import FirebaseFunctions
 import SwiftData
 import SwiftUI
 import UIKit
@@ -13,7 +15,23 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         #if DEBUG
         print("✅ AppDelegate didFinishLaunching")
         #endif
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["VG_ACCOUNT_DELETION_EMULATOR"] == "1" {
+            let options = FirebaseOptions(googleAppID: "1:123456789:ios:123456789abcdef", gcmSenderID: "123456789")
+            options.projectID = "demo-versegarden-deletion-phase1"
+            options.apiKey = "fake-api-key-for-emulator-only"
+            FirebaseApp.configure(options: options)
+            Auth.auth().useEmulator(withHost: "127.0.0.1", port: 39099)
+            Firestore.firestore().useEmulator(withHost: "127.0.0.1", port: 38080)
+            let settings = Firestore.firestore().settings
+            settings.isSSLEnabled = false // Loopback Emulator uses plaintext gRPC; production settings unchanged.
+            settings.cacheSettings = MemoryCacheSettings()
+            Firestore.firestore().settings = settings
+            Functions.functions(region: "us-central1").useEmulator(withHost: "127.0.0.1", port: 35001)
+        } else { FirebaseApp.configure() }
+        #else
         FirebaseApp.configure()
+        #endif
         #if DEBUG
         print("✅ Firebase configured")
         #endif
@@ -45,6 +63,8 @@ struct VerseGardenApp: App {
 }
 
 private struct AppSceneRootView: View {
+    @StateObject private var deletion = AccountDeletionCoordinator()
+    @Environment(\.modelContext) private var deletionContext
     @StateObject private var authViewModel = AuthViewModel()
     @StateObject private var syncCoordinator = WritingRecordSyncCoordinator()
     @StateObject private var verseListSyncCoordinator = VerseListSyncCoordinator()
@@ -65,6 +85,7 @@ private struct AppSceneRootView: View {
 
     var body: some View {
         AppRootView()
+            .environmentObject(deletion)
             .environmentObject(authViewModel)
             .environmentObject(syncCoordinator)
             .environmentObject(verseListSyncCoordinator)
@@ -83,23 +104,42 @@ private struct AppSceneRootView: View {
             .environmentObject(communityQTSubmissionCoordinator)
             .environmentObject(deepLinkRouter)
             .task {
+                deletion.restore(context: deletionContext)
                 configureStoreSyncCallbacks()
                 authViewModel.startAuthStateListener()
                 await reminderScheduler.refreshAuthorizationStatus()
             }
             .onReceive(authViewModel.$currentUser.map { $0?.uid }.removeDuplicates()) { userID in
+                deletion.observeRemoteDeletion(uid: userID)
+                let accessibleID = userID.flatMap { AccountDataAccess.isAllowed($0) ? $0 : nil }
                 writingPlanSyncCoordinator.stopSync()
                 verseListSyncCoordinator.stopSync()
-                qtStore.setActiveUserID(userID)
-                communityQTSubmissionCoordinator.setActiveUserID(userID)
+                qtStore.setActiveUserID(accessibleID)
+                communityQTSubmissionCoordinator.setActiveUserID(accessibleID)
                 let session = qtStore.session
                 if likedVerseStore.session != session { likedVerseSyncCoordinator.sessionChanged() }
                 likedVerseStore.setSession(session)
                 userProfileStore.setSession(session)
                 communityStore.setSession(session)
                 todayQuietTimeContentStore.setSession(session)
-                gardenActivityStore.setActiveUserID(userID)
+                gardenActivityStore.setActiveUserID(accessibleID)
                 writingPlanSelectionStore.setSession(session)
+            }
+            .onChange(of: deletion.blockedUIDs) { _, blocked in
+                guard let uid = authViewModel.currentUser?.uid, blocked.contains(uid) else { return }
+                syncCoordinator.stopSync()
+                verseListSyncCoordinator.stopSync()
+                prayerSyncCoordinator.stopSync()
+                writingPlanSyncCoordinator.stopSync()
+                likedVerseSyncCoordinator.sessionChanged()
+                qtStore.setActiveUserID(nil)
+                likedVerseStore.setSession(nil)
+                userProfileStore.setSession(nil)
+                communityStore.setSession(nil)
+                todayQuietTimeContentStore.setSession(nil)
+                gardenActivityStore.setActiveUserID(nil)
+                writingPlanSelectionStore.setSession(nil)
+                communityQTSubmissionCoordinator.setActiveUserID(nil)
             }
             .onOpenURL { url in
                 deepLinkRouter.handle(url)
@@ -141,6 +181,7 @@ private struct AppSceneRootView: View {
 }
 
 private struct AppRootView: View {
+    @EnvironmentObject private var deletion: AccountDeletionCoordinator
     @EnvironmentObject private var authViewModel: AuthViewModel
     @EnvironmentObject private var syncCoordinator: WritingRecordSyncCoordinator
     @EnvironmentObject private var verseListSyncCoordinator: VerseListSyncCoordinator
@@ -164,7 +205,11 @@ private struct AppRootView: View {
 
     var body: some View {
         Group {
-            if authViewModel.isLoading && !authViewModel.isLoggedIn && authViewModel.isFirebaseConfigured {
+            if let ticket = deletion.presentation(for: authViewModel.currentUser?.uid) {
+                NavigationStack { AccountDeletionView(ticket: ticket) }
+            } else if let uid = authViewModel.currentUser?.uid, deletion.blockedUIDs.contains(uid) {
+                RemoteAccountDeletionView()
+            } else if authViewModel.isLoading && !authViewModel.isLoggedIn && authViewModel.isFirebaseConfigured {
                 ProgressView("인증 상태를 확인하는 중...")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(.systemGroupedBackground))

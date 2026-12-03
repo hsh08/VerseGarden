@@ -1,0 +1,138 @@
+{
+  "version": 2,
+  "rollout": "Local Emulator only. Release iOS unavailable; production server flag remains disabled.",
+  "project": "demo-versegarden-deletion-phase1",
+  "region": "us-central1",
+  "ports": {
+    "auth": 39099,
+    "firestore": 38080,
+    "functions": 35001
+  },
+  "contracts": {
+    "preflightAccountDeletion": {
+      "authentication": "Firebase Auth required",
+      "input": {},
+      "output": {
+        "eligible": "boolean",
+        "blockers": [
+          {
+            "kind": "policy category only"
+          }
+        ]
+      },
+      "sideEffects": "None. Known policy holds do not fence the account."
+    },
+    "requestAccountDeletion": {
+      "authentication": "Firebase Auth; auth_time within 300 seconds; revoked/disabled users rejected",
+      "input": {
+        "confirm": true,
+        "requestId": "lowercase UUID v4 generated and persisted before dispatch",
+        "receiptToken": "32 cryptographically random bytes, encoded as 64 lowercase hex characters"
+      },
+      "authority": "UID from verified Auth context only; UID payload overrides rejected",
+      "idempotency": "One fence/job per UID. Matching request ID and receipt resume the same checkpoint. Foreign UUID collision rejected."
+    },
+    "getAccountDeletionStatus": {
+      "authentication": "Valid unexpired receipt REQUIRED. If Auth context exists its UID MUST equal job owner; owner Auth alone is insufficient. Anonymous receipt recovery remains allowed after Auth deletion. App Check outside Emulator.",
+      "input": {
+        "jobId": "persisted requestId",
+        "receiptToken": "persisted receipt"
+      },
+      "output": [
+        "jobId",
+        "status",
+        "step",
+        "blockers.kind"
+      ],
+      "excluded": [
+        "UID",
+        "document paths",
+        "content",
+        "receipt hash",
+        "attempt counts"
+      ],
+      "abuseControls": "20 invalid receipt attempts per known job per 60 seconds; valid receipts bypass invalid-attempt budget; maxInstances 10 and concurrency 20. Not a global IP rate limiter.",
+      "receiptLifetime": "Active jobs remain recoverable. Completed jobs: 30 days from immutable server completedAt, strict expiry boundary, missing/invalid completedAt fails closed. Polling/retries do not extend. This is authorization lifetime, not a job/fence data retention policy."
+    }
+  },
+  "compatibility": "Legacy request without requestId remains supported but cannot recover an entirely lost first acknowledgement. V2 clients must persist both requestId and receiptToken BEFORE dispatch. Status no longer includes attempts or blocker paths. Phase5B: owner-only lookup without receipt is no longer allowed; authenticated foreign receipt lookup is denied. Response shape unchanged. Legacy completed jobs lacking completedAt are denied safely without rewriting/deleting metadata.",
+  "states": {
+    "queued": "Accepted, NOT deleted",
+    "running": "Checkpoint processing",
+    "retryable": "Transient failure; checkpoints retained",
+    "blocked_policy": "Auth retained, writes remain fenced; approved policy resolution required",
+    "completed": "Only step=complete authorizes UID-scoped device cleanup"
+  },
+  "ios": {
+    "entry": "Profile > account settings > account deletion",
+    "flow": [
+      "Review consequences",
+      "Confirm and enter password",
+      "Preflight",
+      "Password reauthentication",
+      "Persist UID/project/requestID/receipt in ThisDeviceOnly Keychain",
+      "Fence UID and invalidate captured sessions",
+      "Dispatch known requestID",
+      "Poll minimal receipt status across process restarts",
+      "Verify completed/complete",
+      "Delete only owned local data",
+      "Sign out only if current UID equals deleted UID",
+      "Acknowledge completion and show login"
+    ],
+    "cleanup": {
+      "swiftData": [
+        "WritingRecord",
+        "MyVerseList",
+        "MyVerseListItem",
+        "ScriptureWritingPlan",
+        "PlanDayAssignment",
+        "PrayerTopic",
+        "PrayerWritingRecord",
+        "owned non-default PrayerTemplate",
+        "PrayerDraft"
+      ],
+      "defaults": "Only the 9 UID-scoped keys listed in AccountDeletionLocalCleanup. Shared reading location/preferences and unowned legacy records preserved.",
+      "widget": "Rebuild payload from currently signed-in B, or public content if A/nil; reload timeline.",
+      "preserved": [
+        "Other UIDs and their unsynced data",
+        "Unowned legacy data",
+        "Default prayer templates",
+        "Shared Firestore cache/pending writes",
+        "Firebase Auth Keychain entries of other users"
+      ]
+    },
+    "failureHandling": "Never show accepted/unknown/network failure as completed. Keep receipt and UID fence; retry same request after reauthentication. Back navigation cancels pre-dispatch work. Requesting Auth session stays available until verified cleanup.",
+    "receiptTransport": "Secondary never-signed-in Firebase app only when primary Auth is nil or ticket owner. Reject foreign primary UID BEFORE transport and reject responses after primary Auth identity changes. B remains signed in; A receipt/data cleanup waits for A/nil, then resumes polling."
+  },
+  "policies": {
+    "unresolved": [
+      "Community leader/last admin transfer",
+      "Platform admin offboarding",
+      "Invite author retention",
+      "Shared QT/community author anonymization",
+      "Audit/job/fence/receipt retention"
+    ],
+    "behavior": "Known holds preflight without locking ordinary account. Newly discovered holds during partial deletion retain Auth, checkpoints, and fence; no automatic ownership transfer or broad community deletion."
+  },
+  "nativeQA": {
+    "prepare": "python3 scripts/tests/account-deletion/prepare_native.py /tmp/UNIQUE-QA-COPY",
+    "bundle": "local.VerseGarden.AccountDeletionPhase2QA",
+    "env": {
+      "VG_ACCOUNT_DELETION_EMULATOR": "1",
+      "VG_DELETION_QA_STAGE": "initial, then terminate ONLY the QA app and relaunch with resume"
+    },
+    "fixture": "Synthetic native-policy@example.test leader in demo Auth/Firestore only. Never use real credentials.",
+    "isolation": "QA copy has separate bundle, Keychain access group and App Group. Canonical project signing unchanged.",
+    "firestoreTLS": "Loopback emulator only: host 127.0.0.1:38080, isSSLEnabled=false, memory cache. Production Firestore configuration unchanged."
+  },
+  "remainingBeforeProduction": [
+    "Approve unresolved policies and bounded retention",
+    "Configure App Check and validate unauthenticated receipt recovery with cloud enforcement",
+    "Physical-device Keychain, accessibility and background lifecycle QA",
+    "Other-device offline records: invalidated Auth may prevent final fence snapshot; quarantine rather than claim cleanup",
+    "Cloud scheduler/trigger retries, quotas, rate controls and indexes",
+    "Real UI regression and network fault coverage",
+    "Explicit deployment approval; no automatic rollout"
+  ],
+  "securityLimit": "An anonymous holder of a stolen valid receipt can query minimal status until expiry. Foreign-UID rejection cannot identify which human holds a logged-out bearer credential. Receipts are reusable for polling/retries; no consume-on-read. No token logging."
+}
