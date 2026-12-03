@@ -338,6 +338,7 @@ struct WritingPlanHubView: View {
             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(AppColors.textTertiary)
         }
         .frame(maxWidth: .infinity, minHeight: 56)
+        .contentShape(Rectangle())
         .overlay(alignment: .bottom) { Rectangle().fill(AppColors.divider.opacity(0.7)).frame(height: 1) }
         .accessibilityElement(children: .combine)
     }
