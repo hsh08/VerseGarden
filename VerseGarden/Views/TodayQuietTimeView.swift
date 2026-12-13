@@ -1,7 +1,10 @@
+import SwiftData
 import SwiftUI
 
 struct TodayQuietTimeView: View {
+    @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var gardenActivityLog: GardenActivityStore
     @EnvironmentObject private var qtStore: QTStore
     @EnvironmentObject private var communityQTSubmissionCoordinator: CommunityQTSubmissionCoordinator
 
@@ -9,7 +12,15 @@ struct TodayQuietTimeView: View {
     let planLaunchVerse: LocalBibleVerse?
     let planLaunchContext: WritingContext?
     let isPlanPaused: Bool
-    let isWritingCompleted: Bool
+    @Query(sort: \WritingRecord.completedAt, order: .reverse) private var writingRecords: [WritingRecord]
+
+    private var isWritingCompleted: Bool {
+        let activities = GardenActivityTimelineBuilder.mergedActivities(
+            writingRecords: writingRecords.records(for: qtStore.session?.userID),
+            prayerRecords: [], activityLog: []
+        )
+        return GardenAchievement(activities: activities).counts(on: Date())[.scriptureCopy, default: 0] > 0
+    }
     let qtContentOverride: QTContent?
 
     init(
@@ -17,14 +28,12 @@ struct TodayQuietTimeView: View {
         planLaunchVerse: LocalBibleVerse?,
         planLaunchContext: WritingContext?,
         isPlanPaused: Bool,
-        isWritingCompleted: Bool,
         qtContentOverride: QTContent? = nil
     ) {
         self.todayVerse = todayVerse
         self.planLaunchVerse = planLaunchVerse
         self.planLaunchContext = planLaunchContext
         self.isPlanPaused = isPlanPaused
-        self.isWritingCompleted = isWritingCompleted
         self.qtContentOverride = qtContentOverride
     }
 
@@ -434,6 +443,7 @@ struct TodayQuietTimeView: View {
 
     private func completeQuietTime() {
         guard canComplete, let editingSession else { return }
+        let wasComplete = GardenCompletionSnapshot.achievement(context: modelContext, qt: qtStore, owner: editingSession.userID, activityLog: gardenActivityLog.activities)?.isComplete(on: Date()) ?? true
         guard let completedRecord = qtStore.complete(
             content: qtContent,
             reflectionAnswer: reflectionAnswer,
@@ -442,6 +452,7 @@ struct TodayQuietTimeView: View {
             session: editingSession
         ) else { return }
 
+        GardenLocalCompletion.post(owner: editingSession.userID, date: completedRecord.completedAt ?? Date(), wasComplete: wasComplete)
         completionMessage = "오늘의 QT가 Garden에 심겼어요."
 
         Task { @MainActor in

@@ -65,8 +65,7 @@ struct QTView: View {
                         todayVerse: todayVerse,
                         planLaunchVerse: nil,
                         planLaunchContext: nil,
-                        isPlanPaused: false,
-                        isWritingCompleted: false
+                        isPlanPaused: false
                     )
                 } label: {
                     GardenPrimaryButtonLabel(title: "큐티 시작하기", icon: "leaf.fill")

@@ -29,6 +29,9 @@ struct GardenActivity: Identifiable, Codable, Hashable {
         self.sourceId = sourceId
         self.createdAt = createdAt
     }
+    var isValidForStreak: Bool {
+        type.countsTowardGardenGrowth
+    }
 }
 
 enum GardenActivityType: String, CaseIterable, Codable {

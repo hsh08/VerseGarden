@@ -173,17 +173,14 @@ struct BibleReaderView: View {
             }
         }
         .sheet(item: $selectedVerse, onDismiss: presentPendingWriting) { verse in
-            NavigationStack {
-                BibleReaderVerseSheet(verse: verse, onPray: {
-                    pendingPrayerVerse = verse
-                    selectedVerse = nil
-                }) {
-                    pendingWritingVerse = verse
-                    selectedVerse = nil
-                }
-            }
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
+            BibleReaderVerseSheet(verse: verse, dynamicTypeSize: dynamicTypeSize, onPray: {
+                pendingPrayerVerse = verse
+                selectedVerse = nil
+            }, onWrite: {
+                pendingWritingVerse = verse
+                selectedVerse = nil
+            })
+            .id(verse.id)
         }
         .fullScreenCover(item: $fullScreenWritingVerse) { verse in
             NavigationStack {
@@ -598,105 +595,6 @@ private enum ChapterDirection {
 
     var offset: Int { self == .previous ? -1 : 1 }
     var title: String { self == .previous ? "이전 장" : "다음 장" }
-}
-
-private struct BibleReaderVerseSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var likedVerseStore: LikedVerseStore
-    @EnvironmentObject private var gardenActivityStore: GardenActivityStore
-
-    let verse: LocalBibleVerse
-    let onPray: () -> Void
-    let onWrite: () -> Void
-
-    private var isSaved: Bool { likedVerseStore.isLiked(verse) }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: AppSpacing.large) {
-                VStack(alignment: .leading, spacing: AppSpacing.small) {
-                    Text(verse.referenceText)
-                        .font(AppTypography.scriptureReference)
-                        .foregroundStyle(AppColors.scriptureAccent)
-                    Text(verse.text)
-                        .font(.title3.weight(.regular))
-                        .foregroundStyle(AppColors.textPrimary)
-                        .lineSpacing(AppTypography.scriptureLineSpacing)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(BibleDataService.translationSourceTitle)
-                        .font(AppTypography.caption)
-                        .foregroundStyle(AppColors.textSecondary)
-                }
-
-                Rectangle()
-                    .fill(AppColors.scriptureAccent.opacity(0.28))
-                    .frame(height: 1)
-
-                Button(action: onPray) {
-                    Label("이 말씀으로 기도하기", systemImage: "hands.sparkles")
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .foregroundStyle(AppColors.gardenDeep)
-
-                Button(action: onWrite) {
-                    Label("필사하기", systemImage: "pencil")
-                        .font(AppTypography.description.weight(.semibold))
-                        .foregroundStyle(AppColors.gardenDeep)
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                        .background(AppColors.surfaceSecondary)
-                        .clipShape(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
-                                .stroke(AppColors.gardenPrimary.opacity(0.28), lineWidth: 0.8)
-                        }
-                }
-                .buttonStyle(GardenAccentButtonStyle())
-
-                HStack(spacing: AppSpacing.small) {
-                    Button {
-                        likedVerseStore.toggleLike(verse)
-                    } label: {
-                        Label(isSaved ? "저장됨" : "저장", systemImage: isSaved ? "heart.fill" : "heart")
-                            .foregroundStyle(isSaved ? AppColors.scriptureAccent : AppColors.gardenDeep)
-                            .frame(maxWidth: .infinity, minHeight: 46)
-                            .background(AppColors.surfaceSecondary)
-                            .clipShape(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
-                    }
-                    .buttonStyle(GardenAccentButtonStyle())
-                    .accessibilityLabel(isSaved ? "저장한 말씀에서 제거" : "말씀 저장")
-
-                    ShareLink(item: verse.shareText) {
-                        Label("공유", systemImage: "square.and.arrow.up")
-                            .foregroundStyle(AppColors.gardenDeep)
-                            .frame(maxWidth: .infinity, minHeight: 46)
-                            .background(AppColors.surfaceSecondary)
-                            .clipShape(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
-                    }
-                    .accessibilityLabel("말씀 공유")
-                }
-            }
-            .padding(AppSpacing.screenHorizontal)
-            .padding(.top, AppSpacing.large)
-            .padding(.bottom, AppSpacing.large)
-        }
-        .navigationTitle("말씀")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("닫기") { dismiss() }
-            }
-        }
-        .background(BiblePaperSurface())
-        .onAppear {
-            gardenActivityStore.addActivity(
-                type: .verseRead,
-                title: GardenActivityType.verseRead.displayTitle,
-                verseId: verse.id,
-                reference: verse.referenceText,
-                contentPreview: verse.text
-            )
-        }
-    }
 }
 
 private enum BibleReaderSelectorStep {

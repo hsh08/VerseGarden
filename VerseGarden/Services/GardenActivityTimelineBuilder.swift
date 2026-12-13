@@ -55,7 +55,7 @@ enum GardenActivityTimelineBuilder {
     }
 
     static func currentStreak(from activities: [GardenActivity], calendar: Calendar = .current) -> Int {
-        let uniqueDays = Set(gardenGrowthActivities(from: activities).map { calendar.startOfDay(for: $0.createdAt) })
+        let uniqueDays = Set(activities.filter { $0.createdAt <= Date() && $0.isValidForStreak }.map { calendar.startOfDay(for: $0.createdAt) })
         guard !uniqueDays.isEmpty else { return 0 }
 
         var streak = 0

@@ -73,6 +73,14 @@ struct ProfileView: View {
                 verseListEntrySection
                 reminderSection
                 communitySection
+                #if DEBUG
+                NavigationLink {
+                    GardenCelebrationPreviewView()
+                } label: {
+                    Label("전체 달성 미리보기", systemImage: "sparkles")
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                }
+                #endif
             }
             .padding(.horizontal, 20)
             .padding(.top, 16)

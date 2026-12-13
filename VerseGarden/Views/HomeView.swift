@@ -324,7 +324,6 @@ struct HomeView: View {
                         planLaunchVerse: planState.launchVerse,
                         planLaunchContext: planState.launchContext,
                         isPlanPaused: planState.isPaused,
-                        isWritingCompleted: planState.isTodayAssignmentCompleted,
                         qtContentOverride: todayQTContent
                     )
                 } label: {
@@ -467,7 +466,7 @@ struct HomeView: View {
                     growthStatusItem(
                         icon: "book.closed.fill",
                         title: "말씀",
-                        isCompleted: isTodayVerseCompleted,
+                        isCompleted: dailyAchievement.counts(on: Date())[.scriptureCopy, default: 0] > 0,
                         tint: GardenTheme.primary
                     )
                     growthStatusItem(
@@ -901,6 +900,10 @@ struct HomeView: View {
             return isCompletedWritingPlanExpanded
         }
         return planState.todayAssignment != nil || planState.missedCount > 0 || planState.isPaused
+    }
+
+    private var dailyAchievement: GardenAchievement {
+        GardenAchievement(activities: timelineActivities, calendar: calendar)
     }
 
     private var isTodayVerseCompleted: Bool {

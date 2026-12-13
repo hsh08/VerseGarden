@@ -147,7 +147,6 @@ struct CommunityDetailView: View {
                 planLaunchVerse: nil,
                 planLaunchContext: nil,
                 isPlanPaused: false,
-                isWritingCompleted: false,
                 qtContentOverride: resolvedContent
             )
         } label: {

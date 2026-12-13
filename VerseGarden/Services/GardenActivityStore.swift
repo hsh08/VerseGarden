@@ -89,7 +89,7 @@ final class GardenActivityStore: ObservableObject {
     }
 
     func currentStreak() -> Int {
-        let uniqueDays = Set(activities.map { calendar.startOfDay(for: $0.createdAt) })
+        let uniqueDays = Set(activities.filter { $0.isValidForStreak && $0.createdAt <= Date() }.map { calendar.startOfDay(for: $0.createdAt) })
         guard !uniqueDays.isEmpty else { return 0 }
 
         var streak = 0

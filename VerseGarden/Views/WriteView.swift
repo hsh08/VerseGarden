@@ -3,6 +3,8 @@ import SwiftData
 import SwiftUI
 
 struct WriteView: View {
+    @EnvironmentObject private var gardenActivityLog: GardenActivityStore
+    @EnvironmentObject private var qtStore: QTStore
     @EnvironmentObject private var authViewModel: AuthViewModel
     @EnvironmentObject private var syncCoordinator: WritingRecordSyncCoordinator
     @EnvironmentObject private var writingPlanSyncCoordinator: WritingPlanSyncCoordinator
@@ -257,6 +259,7 @@ struct WriteView: View {
             isSaving = false
         }
 
+        let wasComplete = authViewModel.currentUser.flatMap { GardenCompletionSnapshot.achievement(context: modelContext, qt: qtStore, owner: $0.uid, activityLog: gardenActivityLog.activities) }?.isComplete(on: Date()) ?? true
         let planIdentity = currentPlanWritingRecordIdentity()
         let reusablePlanRecord: WritingRecord?
         if let planIdentity {
@@ -290,6 +293,7 @@ struct WriteView: View {
             return false
         }
 
+        GardenLocalCompletion.post(owner: record.ownerUserId, date: record.completedAt, wasComplete: wasComplete)
         lastSavedVerseID = currentVerse.id
         if let userID = authViewModel.currentUser?.uid {
             Task {

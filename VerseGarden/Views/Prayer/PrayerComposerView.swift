@@ -3,6 +3,8 @@ import SwiftData
 import SwiftUI
 
 struct PrayerComposerView: View {
+    @EnvironmentObject private var gardenActivityLog: GardenActivityStore
+    @EnvironmentObject private var qtStore: QTStore
     @EnvironmentObject private var auth: AuthViewModel
     @EnvironmentObject private var sync: PrayerSyncCoordinator
     @Environment(\.modelContext) private var db
@@ -16,6 +18,7 @@ struct PrayerComposerView: View {
     @State private var draft: PrayerDraft?
     @State private var picker: Bool
     @State private var sermon: Bool
+    @State private var completionWasComplete = true
     @State private var saved: PrayerWritingRecord?
     @State private var sessionOwner: String?
     @State private var busy = false
@@ -46,7 +49,12 @@ struct PrayerComposerView: View {
     var body: some View {
         Group {
             if saved != nil {
-                PrayerCompletionView { prayerRouting?.destination = .home }
+                PrayerCompletionView {
+                    prayerRouting?.destination = .home
+                    if let saved, let sessionOwner {
+                        GardenLocalCompletion.post(owner: sessionOwner, date: saved.completedAt, wasComplete: completionWasComplete)
+                    }
+                }
             } else {
                 editor
             }
@@ -192,6 +200,7 @@ struct PrayerComposerView: View {
         busy = true
         defer { busy = false }
         do {
+            let wasComplete = GardenCompletionSnapshot.achievement(context: db, qt: qtStore, owner: uid, activityLog: gardenActivityLog.activities)?.isComplete(on: Date()) ?? true
             let requestID = entry.id
             let existing = try db.fetch(FetchDescriptor<PrayerWritingRecord>(predicate: #Predicate { $0.id == requestID })).first
             if record == nil, let existing {
@@ -213,6 +222,7 @@ struct PrayerComposerView: View {
             if record == nil { db.insert(item) }
             if let draft { db.delete(draft) }
             try db.save()
+            completionWasComplete = wasComplete
             self.draft = nil
             sync.schedule(uid, db)
             if record == nil {

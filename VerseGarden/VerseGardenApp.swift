@@ -417,6 +417,7 @@ struct RootTabView: View {
                 Label("프로필", systemImage: "person")
             }
         }
+        .modifier(GardenCelebrationHost())
         .environment(\.prayerRouting, prayerRouting)
         .onChange(of: prayerRouting.destination) { _, destination in
             guard let destination else { return }

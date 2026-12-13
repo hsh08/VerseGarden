@@ -158,7 +158,7 @@ enum AccountDeletionLocalCleanup {
         for item in try cleanup.fetch(FetchDescriptor<PrayerTemplate>()) where item.ownerUserId == uid && !item.isDefaultTemplate { cleanup.delete(item) }
         for item in try cleanup.fetch(FetchDescriptor<PrayerDraft>()) where item.owner == uid { cleanup.delete(item) }
         try cleanup.save()
-        for prefix in ["versegarden_qt_records_", "likedVerseIds_", "likedVersePendingRemovals_", "versegarden_garden_activities_", "favoriteVerseId_", "versegarden_selected_writing_plan_id_", "versegarden_selected_community_", "hasCompletedOnboarding_", "versegarden_pending_community_qt_submissions_"] {
+        for prefix in ["versegarden_bloom_shown_", "versegarden_qt_records_", "likedVerseIds_", "likedVersePendingRemovals_", "versegarden_garden_activities_", "favoriteVerseId_", "versegarden_selected_writing_plan_id_", "versegarden_selected_community_", "hasCompletedOnboarding_", "versegarden_pending_community_qt_submissions_"] {
             defaults.removeObject(forKey: prefix + uid)
         }
         // The shared payload has no owner field. Rebuild from the CURRENT user's saved items;

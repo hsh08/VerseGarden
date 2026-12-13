@@ -14,12 +14,12 @@ struct GrassView: View {
     @State private var selectedDay: SelectedDay?
     @State private var metrics = GrassMetrics.empty
 
-    private let calendar: Calendar = {
-        var calendar = Calendar.current
+    private var calendar: Calendar {
+        var calendar = Calendar.autoupdatingCurrent
         calendar.locale = Locale(identifier: "ko_KR")
         calendar.firstWeekday = 2
         return calendar
-    }()
+    }
 
     private let heatmapColumns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 7)
 
@@ -29,7 +29,11 @@ struct GrassView: View {
 
     private var monthDates: [Date] { metrics.monthDates }
     private var monthGridDates: [Date?] { metrics.monthGridDates }
-    private var currentStreak: Int { metrics.currentStreak }
+    private var currentStreak: Int { achievement.streak() }
+    private var achievement: GardenAchievement { GardenAchievement(activities: timelineActivities, calendar: calendar) }
+    private var shareData: GardenShareData {
+        GardenShareData(ownerID: authViewModel.currentUser?.uid ?? "", achievement: achievement, date: selectedDay?.date ?? min(Date(), monthInterval.end.addingTimeInterval(-1)), month: displayedMonth)
+    }
     private var totalActivityCount: Int { metrics.totalActivityCount }
     private var monthTotalCount: Int { metrics.monthTotalCount }
     private var monthActiveDays: Int { metrics.monthActiveDays }
@@ -62,6 +66,15 @@ struct GrassView: View {
                     selectedDaySummaryCard(for: selectedDay.date)
                 }
                 legendSection
+                NavigationLink {
+                    GardenShareView(data: shareData)
+                } label: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("나의 신앙생활 공유하기", systemImage: "square.and.arrow.up").font(.headline)
+                        Text("말씀과 함께한 시간을 카드로 남겨보세요.").font(.subheadline)
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
+                        .background(GardenTheme.softFill).clipShape(RoundedRectangle(cornerRadius: 18))
+                }
                 statsSection
             }
             .padding(.horizontal, 20)
@@ -73,6 +86,8 @@ struct GrassView: View {
         .onChange(of: timelineActivities, initial: true) { _, _ in
             refreshMetrics()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in refreshMetrics() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in refreshMetrics() }
         .onChange(of: displayedMonth) { _, _ in
             refreshMetrics()
         }
@@ -100,21 +115,6 @@ struct GrassView: View {
                             .foregroundStyle(AppColors.secondaryText)
                     }
                     Spacer()
-                    NavigationLink {
-                        MonthlyShareCardView(
-                            stats: shareCardStats,
-                            weekdaySymbols: weekdaySymbols,
-                            heatmap: shareHeatmap
-                        )
-                    } label: {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(GardenTheme.primary)
-                            .padding(10)
-                            .background(GardenTheme.softFill)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
                     monthSwitcher
                 }
 
@@ -144,7 +144,8 @@ struct GrassView: View {
                                     day: calendar.component(.day, from: date),
                                     count: count(for: date),
                                     isToday: calendar.isDateInToday(date),
-                                    isSelected: selectedDay?.date == normalizedDate
+                                    isSelected: selectedDay?.date == normalizedDate,
+                                    isComplete: achievement.isComplete(on: date)
                                 )
                             }
                             .buttonStyle(.plain)
@@ -184,12 +185,14 @@ struct GrassView: View {
 
     private var statsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            GardenSectionHeader("루틴 요약", subtitle: "말씀 읽기, 저장, 필사, 기도, QT 활동이 함께 집계됩니다.")
+            GardenSectionHeader("루틴 요약", subtitle: "말씀 저장, 필사, 기도, QT 활동이 함께 집계됩니다.")
 
             HStack(spacing: 12) {
-                gardenStatTile(title: "연속 루틴", value: "\(currentStreak)일", accent: GardenTheme.primary)
+                gardenStatTile(title: "연속 활동", value: "\(currentStreak)일", accent: GardenTheme.primary)
                 gardenStatTile(title: "총 기록", value: "\(totalActivityCount)회", accent: GardenTheme.secondary)
             }
+
+            gardenStatTile(title: "연속 전체 달성", value: "\(achievement.streak(complete: true))일", accent: GardenTheme.primary)
 
             HStack(spacing: 12) {
                 gardenStatTile(title: "활동일", value: "\(monthActiveDays)일", accent: GardenTheme.tertiary)
@@ -381,21 +384,26 @@ struct GrassView: View {
     }
 
     private var legendSection: some View {
-        HStack(spacing: 8) {
-            Text("적음")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            ForEach(0..<5, id: \.self) { level in
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(color(for: level))
-                    .frame(width: 14, height: 14)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("적음")
+                ForEach(0..<5, id: \.self) { level in
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(color(for: level))
+                        .frame(width: 14, height: 14)
+                }
+                Text("많음")
             }
+            .foregroundStyle(.secondary)
 
-            Text("많음")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            Label {
+                Text("전체 달성 · 필사, 기도, QT 완료")
+            } icon: {
+                Text("✿")
+            }
+            .foregroundStyle(GardenTheme.primary)
         }
+        .font(.caption)
         .padding(.horizontal, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -432,6 +440,7 @@ struct GrassView: View {
     }
 
     private func moveMonth(by value: Int) {
+        selectedDay = nil
         guard let nextMonth = calendar.date(byAdding: .month, value: value, to: displayedMonth) else {
             return
         }
@@ -554,6 +563,7 @@ private struct GardenDayCell: View {
     let count: Int
     let isToday: Bool
     let isSelected: Bool
+    let isComplete: Bool
 
     var body: some View {
         VStack(spacing: 4) {
@@ -572,6 +582,13 @@ private struct GardenDayCell: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     }
                 }
+                .overlay(alignment: .topLeading) {
+                    if isComplete {
+                        Text("✿").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.5), radius: 1).padding(2)
+                    }
+                }
+                .accessibilityLabel("\(day)일, 활동 \(count)회" + (isComplete ? ", 전체 달성" : ""))
                 .frame(height: 28)
 
             Text("\(day)")
