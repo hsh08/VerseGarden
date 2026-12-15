@@ -313,7 +313,7 @@ final class AuthViewModel: ObservableObject {
         case .weakPassword:
             return AuthValidation.passwordPolicyMessage
         case .networkError:
-            return "네트워크 연결을 확인해주세요."
+            return LocalQAConfiguration.networkFailureMessage
         default:
             return "로그인 중 문제가 발생했습니다."
         }
@@ -333,7 +333,7 @@ final class AuthViewModel: ObservableObject {
         case .requiresRecentLogin:
             return "다시 로그인한 뒤 시도해주세요."
         case .networkError:
-            return "네트워크 연결을 확인해주세요."
+            return LocalQAConfiguration.networkFailureMessage
         default:
             return "비밀번호 변경에 실패했습니다. 잠시 후 다시 시도해주세요."
         }

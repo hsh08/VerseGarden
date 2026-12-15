@@ -66,11 +66,11 @@ GardenAchievement와 GardenActivityTimelineBuilder의 집계·전체 달성·날
 - 자연 높이 검사에서 발견한 꽃/월간 카드의 초과를 보정했다. 반복 UI 조작·브라우저 자동화·화면 녹화·대량 스크린샷을 수행하지 않았다. 렌더 테스트는 화면 캡처가 아니며 이미지 파일도 저장하지 않았다.
 - Release 실행 파일의 GardenCelebrationPreview 및 GardenShareRenderQA 심볼은 각각 0개다. 테스트 앱 코드는 scripts 아래에만 있고 제품 타깃에 포함되지 않는다.
 - main의 두 미커밋 Swift 파일 내용 해시와 상태가 작업 전후 동일함을 재확인했다.
-- git diff --check 성공. 생성 프로젝트, 빌드 로그와 결과는 Git 밖 `/tmp/vg-card-design`, `/tmp/vg-card-render-*`에 있다.
+- git diff --check 성공. 생성 프로젝트, 빌드 로그와 결과는 Git 밖 `${PRIVATE_BUILD_ARTIFACTS}/card-design`, `${PRIVATE_BUILD_ARTIFACTS}/card-render-*`에 있다.
 
 ## 개발자 직접 QA
 
-기존 iPhone 18 Pro QA Simulator에 최종 Debug 앱을 보존 설치하고 실행했다. 기능 worktree와 QA 사본의 Swift 146개가 모두 일치하며 설치된 실행 파일/Debug dylib도 최종 빌드와 일치한다. 설치 전후 기존 필사 6건·기도 1건 및 계정별 QT/축하 이력 4개 저장 항목의 내용 해시가 모두 일치했다. A/B를 로그아웃하거나 초기화하지 않았다. 브랜드 디자인 전용 계정은 로컬 demo Emulator에만 생성했고 실제 활동 기록은 넣지 않았다. 로그인 정보는 Git 외부 `/tmp/vg-manual-qa/브랜드QA로그인.txt`에 있다. 기존 로그인 상태에서 프로필 → 계정 설정 → 로그아웃 후 이메일 로그인으로 사용할 수 있다.
+기존 iPhone 18 Pro QA Simulator에 최종 Debug 앱을 보존 설치하고 실행했다. 기능 worktree와 QA 사본의 Swift 146개가 모두 일치하며 설치된 실행 파일/Debug dylib도 최종 빌드와 일치한다. 설치 전후 기존 필사 6건·기도 1건 및 계정별 QT/축하 이력 4개 저장 항목의 내용 해시가 모두 일치했다. A/B를 로그아웃하거나 초기화하지 않았다. 브랜드 디자인 전용 계정은 로컬 demo Emulator에만 생성했고 실제 활동 기록은 넣지 않았다. 로그인 정보는 Git 외부 `${PRIVATE_QA_ROOT}/브랜드QA로그인.txt`에 있다. 기존 로그인 상태에서 프로필 → 계정 설정 → 로그아웃 후 이메일 로그인으로 사용할 수 있다.
 
 다음은 이번에 실제 사용자 조작 PASS로 보고하지 않는다.
 

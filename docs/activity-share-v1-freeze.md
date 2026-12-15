@@ -15,7 +15,7 @@
 
 [선별 파일 목록](activity-share-v1-commit-scope.txt)의 기능 소스, 재사용 가능한 테스트, 개발 문서를 대상으로 한다. 생성 이미지/영상/로그/빌드, 테스트 인증정보, Emulator 설정/데이터 및 기존 main의 관련 없는 작업은 제외한다. 이전 보고의 evidence 링크는 로컬 조사 기록이며 생성 증거 파일은 Git에 포함하지 않는다.
 
-Revision 3 복구 스냅샷의 23개 파일 해시를 재확인했다. 직전 디자인 완료 시 실제 기능 소스와 QA 사본 Swift 146개가 일치했다. 이번 작업 시작 시 이전 `/tmp/vg-manual-qa`와 `/tmp/vg-card-design`은 없어 현재 시점의 QA 사본 대조는 재실행할 수 없었다. QA Simulator를 실행/재설치/초기화하지 않고 기존 데이터를 보호한다.
+Revision 3 복구 스냅샷의 23개 파일 해시를 재확인했다. 직전 디자인 완료 시 실제 기능 소스와 QA 사본 Swift 146개가 일치했다. 이번 작업 시작 시 이전 `${PRIVATE_QA_ROOT}`와 `${PRIVATE_BUILD_ARTIFACTS}/card-design`은 없어 현재 시점의 QA 사본 대조는 재실행할 수 없었다. QA Simulator를 실행/재설치/초기화하지 않고 기존 데이터를 보호한다.
 
 ## 로컬 main 통합 원칙
 

@@ -39,3 +39,6 @@ firestore-debug.log
 ui-debug.log
 *.log
 *.pid
+
+# Private LocalQA build metadata (the example is shared)
+/Config/LocalQA-Info.plist

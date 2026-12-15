@@ -85,7 +85,7 @@ QA 프로젝트는 `demo-versegarden-deletion-phase1`, Auth 39099 / Firestore 38
 
 현재 QA B 로그인 상태다. App Group DB에서 B 필사 6·기도 1, A 필사 2·기도 1을 확인했다. 두 계정 QT는 각각 1개이며 업데이트 전후 디코딩된 QT 데이터가 일치했다. 두 계정의 축하 ledger도 일치했다. 이번 UI 검증은 필사·기도·QT 완료 기록을 추가하지 않았다. 말씀 저장/해제를 왕복 확인해 저장 말씀 수는 다시 0개다. 말씀 상세를 새로 열면서 기존 레거시 열람 로그는 4→5로 증가했다. 임의 삭제·마이그레이션·축하 이력 리셋은 하지 않았다.
 
-앱 재실행은 `/tmp/vg-manual-qa/다시실행.command`를 사용한다. 로컬 서버 실행기·백업·환경 안내는 `/tmp/vg-manual-qa`에 있다.
+앱 재실행은 `${PRIVATE_QA_ROOT}/다시실행.command`를 사용한다. 로컬 서버 실행기·백업·환경 안내는 `${PRIVATE_QA_ROOT}`에 있다.
 
 ## 자동 검증
 

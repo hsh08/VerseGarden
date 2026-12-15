@@ -12,29 +12,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
-        #if DEBUG
-        print("✅ AppDelegate didFinishLaunching")
-        #endif
-        #if DEBUG
-        if ProcessInfo.processInfo.environment["VG_ACCOUNT_DELETION_EMULATOR"] == "1" {
-            let options = FirebaseOptions(googleAppID: "1:123456789:ios:123456789abcdef", gcmSenderID: "123456789")
-            options.projectID = "demo-versegarden-deletion-phase1"
-            options.apiKey = "fake-api-key-for-emulator-only"
-            FirebaseApp.configure(options: options)
-            Auth.auth().useEmulator(withHost: "127.0.0.1", port: 39099)
-            Firestore.firestore().useEmulator(withHost: "127.0.0.1", port: 38080)
-            let settings = Firestore.firestore().settings
-            settings.isSSLEnabled = false // Loopback Emulator uses plaintext gRPC; production settings unchanged.
-            settings.cacheSettings = MemoryCacheSettings()
-            Firestore.firestore().settings = settings
-            Functions.functions(region: "us-central1").useEmulator(withHost: "127.0.0.1", port: 35001)
-        } else { FirebaseApp.configure() }
-        #else
-        FirebaseApp.configure()
-        #endif
-        #if DEBUG
-        print("✅ Firebase configured")
-        #endif
+        FirebaseBootstrap.configure()
         return true
     }
 }
