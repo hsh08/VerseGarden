@@ -109,7 +109,8 @@ private struct AppSceneRootView: View {
                 authViewModel.startAuthStateListener()
                 await reminderScheduler.refreshAuthorizationStatus()
             }
-            .onReceive(authViewModel.$currentUser.map { $0?.uid }.removeDuplicates()) { userID in
+            // A new publisher subscription can replay the UID when stopSync publishes.
+            .onChange(of: authViewModel.currentUser?.uid, initial: true) { _, userID in
                 deletion.observeRemoteDeletion(uid: userID)
                 let accessibleID = userID.flatMap { AccountDataAccess.isAllowed($0) ? $0 : nil }
                 writingPlanSyncCoordinator.stopSync()
