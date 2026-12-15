@@ -329,7 +329,7 @@ private struct AppRootView: View {
 
     @ViewBuilder
     private var authenticatedContent: some View {
-        if !userProfileStore.hasResolvedProfile(for: authViewModel.currentUser?.uid) || userProfileStore.isLoadingProfile {
+        if !userProfileStore.hasResolvedProfile(for: authViewModel.currentUser?.uid) {
             ProgressView("프로필 정보를 불러오는 중...")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(.systemGroupedBackground))

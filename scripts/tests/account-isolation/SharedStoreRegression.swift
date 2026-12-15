@@ -7,12 +7,12 @@ enum OnboardingState {
 }
 struct ScriptureWritingPlan { let id: UUID; let ownerUserId: String }
 @MainActor enum Stubs {
-    static var profile: CheckedContinuation<UserProfile, Never>?
+    static var profile: CheckedContinuation<UserProfile, Error>?
     static var join: CheckedContinuation<CommunityJoinResult, Never>?
     static var content: CheckedContinuation<QTContent, Never>?
 }
 @MainActor struct FirestoreUserProfileService {
-    func ensureProfile(for user: User) async throws -> UserProfile { await withCheckedContinuation { Stubs.profile = $0 } }
+    func ensureProfile(for user: User) async throws -> UserProfile { try await withCheckedThrowingContinuation { Stubs.profile = $0 } }
     func updateSelectedWritingPlanId(_ id: String?, for user: User) async throws -> UserProfile { fatalError() }
     func updateNickname(_ s: String, for user: User) async throws -> UserProfile { fatalError() }
     func updateFavoriteVerseId(_ id: String?, for user: User) async throws -> UserProfile { fatalError() }
@@ -68,5 +68,33 @@ struct CommunityFirestoreService {
         let selected = defaults.string(forKey: "versegarden_selected_community_fixture-B")
         precondition(profile.profile == nil && daily.resolvedContent == nil && selected == nil)
         print("PASS stale profile, QT content, persisted invite selection")
+
+        Stubs.profile = nil
+        let initial = Task { await profile.syncProfile(for: User("fixture-B")) }
+        while Stubs.profile == nil { await Task.yield() }
+        let resolved = UserProfile(id: "fixture-B", email: "", nickname: "B", onboardingCompleted: true, createdAt: Date(), updatedAt: Date())
+        Stubs.profile!.resume(returning: resolved)
+        await initial.value
+        precondition(profile.hasResolvedProfile(for: "fixture-B"))
+
+        Stubs.profile = nil
+        let refresh = Task { await profile.syncProfile(for: User("fixture-B")) }
+        while Stubs.profile == nil { await Task.yield() }
+        // Permission alert -> scene active -> profile refresh must keep RootTabView mounted.
+        precondition(profile.isLoadingProfile && profile.hasResolvedProfile(for: "fixture-B"))
+        precondition(profile.profile == resolved)
+        Stubs.profile!.resume(throwing: URLError(.notConnectedToInternet))
+        await refresh.value
+        precondition(profile.hasResolvedProfile(for: "fixture-B") && profile.profile == resolved && !profile.isLoadingProfile)
+
+        Stubs.profile = nil
+        let staleRefresh = Task { await profile.syncProfile(for: User("fixture-B")) }
+        while Stubs.profile == nil { await Task.yield() }
+        profile.setSession(AccountSession(userID: "fixture-B")) // Same UID, new login generation.
+        precondition(profile.profile == nil && !profile.hasResolvedProfile(for: "fixture-B"))
+        Stubs.profile!.resume(returning: resolved)
+        await staleRefresh.value
+        precondition(profile.profile == nil && !profile.hasResolvedProfile(for: "fixture-B"))
+        print("PASS resolved profile survives foreground refresh/failure; new login generation clears it and rejects old callback")
     }
 }

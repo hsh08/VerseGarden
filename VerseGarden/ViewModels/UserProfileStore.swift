@@ -28,11 +28,13 @@ final class UserProfileStore: ObservableObject {
     func syncProfile(for user: User?) async {
         guard let user, let session, session.userID == user.uid, session.isCurrent(in: self.session) else { return }
 
-        if loadedUserID != user.uid {
+        // Keep the current account's resolved content mounted during refresh.
+        // Clearing it here destroys RootTabView/navigation on permission reactivation.
+        let hasResolvedCurrentProfile = loadedUserID == user.uid && profile?.id == user.uid
+        if !hasResolvedCurrentProfile {
             profile = nil
+            loadedUserID = nil
         }
-
-        loadedUserID = nil
         isLoadingProfile = true
         errorMessage = nil
 
@@ -53,14 +55,16 @@ final class UserProfileStore: ObservableObject {
         } catch {
             guard session.isCurrent(in: self.session) else { return }
             errorMessage = "프로필 정보를 불러오지 못했습니다."
-            profile = UserProfile(
-                id: user.uid,
-                email: user.email ?? "",
-                nickname: "",
-                onboardingCompleted: OnboardingState.hasCompleted(userID: user.uid),
-                createdAt: Date(),
-                updatedAt: Date()
-            )
+            if !hasResolvedCurrentProfile {
+                profile = UserProfile(
+                    id: user.uid,
+                    email: user.email ?? "",
+                    nickname: "",
+                    onboardingCompleted: OnboardingState.hasCompleted(userID: user.uid),
+                    createdAt: Date(),
+                    updatedAt: Date()
+                )
+            }
         }
 
         loadedUserID = user.uid
